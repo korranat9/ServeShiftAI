@@ -167,3 +167,13 @@ from 15,689 MiB and 14,884 MiB free VRAM):
   cold, the retained PNG matched byte-for-byte, `DELETE /comfy/keyframe/history/{id}`
   returned 204 and cleared stored archive bytes to zero, and both cards
   returned to their exact baseline free memory (15,689 MiB and 14,884 MiB).
+
+## Check workflow weights offline
+
+Use `python3 scripts/check_workflows.py examples/video/wan.json /path/to/ComfyUI/models`
+with an API-format graph or a ServeShiftAI workflow manifest. This reads
+static model names without loading custom nodes or starting the engine.
+Missing files, dynamic references, unknown loaders and empty inventories
+return a nonzero exit status for manual review. The checker restricts
+resolved paths to the supplied models directory. It checks presence and
+nonzero size only. Verify provenance, hashes and node compatibility separately.

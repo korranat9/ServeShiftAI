@@ -58,7 +58,8 @@ See the [two-card exercise](basalt.md) and [worker ownership limits](adr/0004-id
 
 - [x] Search approved service packages and compare requirements with configured CPU, RAM, slot and eligible GPU budgets.
 - [x] Inspect public Hugging Face revisions and license metadata, pin weight checksums and resume downloads from the operator CLI.
-- [ ] Report download progress in the dashboard, resume verified transfers and check imported workflow dependencies.
+- [x] Check common static ComfyUI model references in API graphs and workflow manifests offline.
+- [ ] Report progress and resume downloads directly in the dashboard.
 
 ## Phase 8 · Usage and operations
 

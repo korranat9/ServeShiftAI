@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import model_library as library
+from check_workflows import inventory
 
 
 class Library(unittest.TestCase):
@@ -33,6 +34,17 @@ class Library(unittest.TestCase):
             library.fetch(self.asset)
             mock.assert_called_once()
         self.assertEqual(self.target.read_bytes(), b"data")
+
+    def test_workflow_inventory(self):
+        root = self.target.parent
+        graph = {"1": dict(class_type="VAELoader", inputs=dict(vae_name="m.safetensors"))}
+        self.assertEqual(inventory(graph, root)[0]["status"], "missing")
+        (root / "vae").mkdir()
+        (root / "vae/m.safetensors").write_bytes(b"test")
+        self.assertEqual(inventory({"wan": {"graph": graph}}, root)[0]["status"], "present")
+        graph["1"]["inputs"]["vae_name"] = "../private"
+        with self.assertRaises(ValueError):
+            inventory(graph, root)
 
     def test_reject_changes(self):
         self.target.write_bytes(b"keep")
