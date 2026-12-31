@@ -18,11 +18,11 @@ target/debug/serveshiftai --demo --db .local/demo.sqlite &
 gateway_pid=$!
 ```
 
-Open [the console](http://127.0.0.1:8484/) and enter the value of
+Open [the console](http://localhost:8484/) and choose **Owner or legacy console access**. Enter the value of
 `SERVESHIFTAI_ADMIN_TOKEN`. View it only in a private terminal. The dashboard
 keeps this credential in page memory. Reload or use **Lock console** to clear it.
 
-Use the same shell for these requests.
+Next, [create individual accounts and assign services](adr/0010-account-isolation.md). Use the same shell for these requests.
 
 ```sh
 curl -fsS http://127.0.0.1:8484/v1/models \

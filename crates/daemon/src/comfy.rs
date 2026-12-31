@@ -87,6 +87,7 @@ async fn workflow(
         "builtin_wan": !app.workflows.contains_key(&service)})))
 }
 async fn prompt(
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
     State(app): State<App>,
     Path(service): Path<String>,
     Json(body): Json<Value>,
@@ -102,6 +103,7 @@ async fn prompt(
         .scheduler
         .acquire_for(|s| s.id == service && s.protocol == Protocol::Comfy)
         .await?;
+    let service = who.partition(&service);
     // Once admitted, the task owns the lease independently of the requesting socket.
     let (tx, rx) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
@@ -334,9 +336,15 @@ async fn download(
         .then_some((data, wf.output.format.mime()))
 }
 
-async fn records(app: App, service: String, id: Option<String>) -> Result<Json<Value>, Problem> {
+async fn records(
+    who: registry::accounts::Identity,
+    app: App,
+    service: String,
+    id: Option<String>,
+) -> Result<Json<Value>, Problem> {
     port(&app, &service)?;
     let wf = workflow_for(&app, &service);
+    let service = who.partition(&service);
     let mut result = json!({});
     for job in db(&app, move |j| j.list(&service, id.as_deref())).await? {
         let ok = job.state == "success";
@@ -366,6 +374,7 @@ async fn records(app: App, service: String, id: Option<String>) -> Result<Json<V
     Ok(Json(result))
 }
 async fn queue(
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
     State(app): State<App>,
     Path(service): Path<String>,
 ) -> Result<Json<Value>, Problem> {
@@ -377,7 +386,7 @@ async fn queue(
         .iter()
         .filter(|ticket| ticket.service == service)
         .count();
-    let owner = service.clone();
+    let owner = who.partition(&service);
     let (jobs, archive) = db(&app, move |j| Ok((j.list(&owner, None)?, j.stats(&owner)?))).await?;
     // Prompt IDs only exist after admission. Never include the upstream graph.
     let running: Vec<_> = jobs
@@ -393,22 +402,26 @@ async fn queue(
     })))
 }
 async fn history(
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
     State(app): State<App>,
     Path(service): Path<String>,
 ) -> Result<Json<Value>, Problem> {
-    records(app, service, None).await
+    records(who, app, service, None).await
 }
 async fn one(
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
     State(app): State<App>,
     Path((service, id)): Path<(String, String)>,
 ) -> Result<Json<Value>, Problem> {
-    records(app, service, Some(id)).await
+    records(who, app, service, Some(id)).await
 }
 async fn remove(
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
     State(app): State<App>,
     Path((service, id)): Path<(String, String)>,
 ) -> Result<StatusCode, Problem> {
     port(&app, &service)?;
+    let service = who.partition(&service);
     match db(&app, move |j| j.delete(&service, &id)).await? {
         DeleteResult::Deleted => Ok(StatusCode::NO_CONTENT),
         DeleteResult::Running => Err(Problem(StatusCode::CONFLICT, "render_running")),
@@ -420,6 +433,7 @@ struct File {
     filename: String,
 }
 async fn view(
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
     State(app): State<App>,
     Path(service): Path<String>,
     Query(file): Query<File>,
@@ -428,6 +442,7 @@ async fn view(
     let (id, ext) = file.filename.rsplit_once('.').ok_or(missing())?;
     let id = id.to_string();
     let ext = ext.to_ascii_lowercase();
+    let service = who.partition(&service);
     let (data, mime) = db(&app, move |j| j.media(&service, &id))
         .await?
         .ok_or(missing())?;
@@ -441,11 +456,13 @@ struct Cancel {
     prompt_id: String,
 }
 async fn interrupt(
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
     State(app): State<App>,
     Path(service): Path<String>,
     Json(body): Json<Cancel>,
 ) -> Result<StatusCode, Problem> {
     let port = port(&app, &service)?;
+    let service = who.partition(&service);
     let id = body.prompt_id.clone();
     if !db(&app, move |j| j.list(&service, Some(&id)))
         .await?
@@ -465,11 +482,14 @@ async fn interrupt(
 }
 
 async fn events(
+    axum::Extension(access): axum::Extension<crate::manage::StreamAccess>,
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
     State(app): State<App>,
     Path(service): Path<String>,
     ws: WebSocketUpgrade,
 ) -> Result<Response, Problem> {
     port(&app, &service)?;
+    let partition = who.partition(&service);
     let mut rx = app.events.subscribe();
     Ok(ws.max_message_size(4096).on_upgrade(move|mut socket|async move{
         loop{
@@ -477,7 +497,9 @@ async fn events(
                 msg=socket.recv()=>if !matches!(msg,Some(Ok(Message::Ping(_)|Message::Pong(_)))){break},
                 event=rx.recv()=>{
                     let Ok((owner,event))=event else{break};
-                    if owner==service && !matches!(timeout(Duration::from_secs(5),socket.send(Message::Text(event.to_string().into()))).await,Ok(Ok(()))){break}
+                    if owner!=partition{continue}
+                    if !access.valid(&who.uid,&service).await{break}
+                    if !matches!(timeout(Duration::from_secs(5),socket.send(Message::Text(event.to_string().into()))).await,Ok(Ok(()))){break}
                 }
             }
         }

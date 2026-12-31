@@ -6,7 +6,7 @@ ServeShiftAI is a self-hosted Rust gateway for workstations and home servers. A 
 
 > v0.1.0 release candidate. Simulation is the default. Opt-in live admission uses CPU, RAM and per-GPU measurements. Reservations cannot enforce hardware isolation.
 
-Use **Services → Install** for approved model packages and **Settings → Users & keys** for individual credentials. See the [setup and permissions guide](docs/adr/0009-access-and-installation.md).
+Use **Services → Install** for [approved model packages](docs/adr/0009-access-and-installation.md). Set up [personal accounts, service permissions, passkeys and 2FA](docs/adr/0010-account-isolation.md) under **Settings**.
 
 ## Why this exists
 
@@ -33,7 +33,7 @@ export SERVESHIFTAI_API_TOKEN="$(openssl rand -hex 32)"
 cargo run --locked -- --demo
 ```
 
-Open [the dashboard](http://127.0.0.1:8484) and enter the administrator token.
+Open [the dashboard](http://localhost:8484) and use **Owner or legacy console access** for initial setup.
 Use the inference token for API calls. The [walkthrough](docs/quickstart.md)
 shows how to stream a response, register an existing service or launch a
 controlled test child. Start without `--demo` for an empty new registry.

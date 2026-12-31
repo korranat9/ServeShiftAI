@@ -200,6 +200,9 @@ function protocolBadge(spec) {
 
 function render(s) {
   const canEdit = ["owner", "admin"].includes(s.role);
+  $("personalPref").hidden = !s.session;
+  $("personalTitle").textContent = s.username || "My account";
+  $("grantPref").hidden = !canEdit;
   $("accessPref").hidden = s.role !== "owner";
   $("resourcePref").hidden = !canEdit;
   for (const id of ["packages", "resources", "add", "newWorker", "importBtn"])
@@ -373,6 +376,10 @@ function render(s) {
             actions.append(control("drain", "Drain", state.active !== 0));
           actions.append(control("probe", "Test"));
         }
+        if (s.role === "client")
+          for (const b of [...actions.children])
+            if (!["API", "Chat", "Video", "Studio"].includes(b.textContent))
+              b.remove();
         if (s.role === "viewer") actions.replaceChildren();
         if (canEdit) actions.append(button("Edit", () => openForm(spec)));
         if (!spec.idle && actions.children.length > 3) {
@@ -573,6 +580,7 @@ async function refresh() {
     if (id !== generation) return;
     snapshot = data;
     $("login").hidden = true;
+    $("lock").textContent = data.session ? "Sign out" : "Lock console";
     $("console").hidden = $("navigation").hidden = $("lock").hidden = false;
     render(snapshot);
   } catch (e) {
@@ -598,6 +606,16 @@ $("access").onsubmit = async (e) => {
   await refresh();
 };
 $("lock").onclick = () => {
+  if (snapshot?.session)
+    void fetch("/admin/me", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ action: "logout" }),
+      keepalive: true,
+    });
   token = "";
   generation++;
   clearTimeout(timer);
@@ -1701,6 +1719,49 @@ $("chatForm").onsubmit = async (event) => {
           rows.append(row);
         }
         if (path) void refresh();
+      } else if (view === "grants") {
+        for (const u of data.users.filter((u) => u.role !== "admin")) {
+          const row = node("section", "");
+          row.append(pair(u.name, u.role));
+          const all = node("input", "");
+          all.type = "checkbox";
+          all.checked = u.services == null;
+          const label = node(
+            "label",
+            "All current and future services",
+            "check",
+          );
+          label.prepend(all);
+          row.append(label);
+          const grid = node("div", "", "grantGrid");
+          const boxes = snapshot.catalog.services.map((s) => {
+            const input = node("input", "");
+            input.type = "checkbox";
+            input.value = s.id;
+            input.checked = u.services?.includes(s.id) ?? true;
+            const l = node("label", s.name, "check");
+            l.prepend(input);
+            grid.append(l);
+            return input;
+          });
+          all.onchange = () => {
+            grid.hidden = all.checked;
+          };
+          all.onchange();
+          row.append(
+            grid,
+            button("Save access", () =>
+              loadManagement("grants", {
+                action: all.checked ? "all" : "limit",
+                name: u.name,
+                services: boxes.filter((b) => b.checked).map((b) => b.value),
+              }),
+            ),
+          );
+          rows.append(row);
+        }
+        if (!rows.children.length)
+          rows.append(node("p", "No restricted accounts yet."));
       } else {
         for (const u of data.users) {
           const row = node("section", "");
@@ -1723,22 +1784,19 @@ $("chatForm").onsubmit = async (event) => {
               update(u.role, !u.enabled),
             ),
           );
-          for (const scope of ["console", "api"]) {
-            if (scope === "console" ? u.role === "client" : u.role === "viewer")
-              continue;
+          if (u.role !== "viewer")
             controls.append(
               button(
-                scope === "api" ? "Issue API key" : "Issue console key",
+                "Issue API key",
                 () =>
                   loadManagement("accounts", {
                     action: "issue",
                     name: u.name,
-                    scope,
+                    scope: "api",
                   }),
                 !u.enabled,
               ),
             );
-          }
           controls.append(
             button("Delete", () => {
               if (confirm("Delete " + u.name + " and revoke all keys?"))
@@ -1767,6 +1825,43 @@ $("chatForm").onsubmit = async (event) => {
             );
             row.append(line);
           }
+          const setup = node("details", "", "resetUser");
+          setup.append(
+            node(
+              "summary",
+              u.has_password ? "Reset sign-in methods" : "Set password",
+            ),
+          );
+          const pw = node("input", "");
+          pw.type = "password";
+          pw.autocomplete = "new-password";
+          pw.placeholder = "At least 12 characters";
+          setup.append(
+            pw,
+            button(
+              "Save password",
+              () => {
+                if (pw.value.length < 12) {
+                  $("manageStatus").textContent = "Use at least 12 characters.";
+                  return;
+                }
+                if (
+                  !u.has_password ||
+                  confirm(
+                    "Reset password, remove passkey and 2FA and sign out all sessions? Existing API keys stay active.",
+                  )
+                )
+                  loadManagement("accounts", {
+                    action: "password",
+                    name: u.name,
+                    password: pw.value,
+                  });
+                pw.value = "";
+              },
+              !u.enabled,
+            ),
+          );
+          row.append(setup);
           rows.append(row);
         }
         if (!data.users.length)
@@ -1797,7 +1892,7 @@ $("chatForm").onsubmit = async (event) => {
       role: $("personRole").value,
     });
   };
-  for (const tab of ["packages", "accounts"])
+  for (const tab of ["packages", "accounts", "grants"])
     $(tab).onclick = () => {
       mode = tab;
       const users = mode === "accounts";
@@ -1806,9 +1901,198 @@ $("chatForm").onsubmit = async (event) => {
         ? "Users & keys"
         : "Install services";
       $("manageHint").textContent = users
-        ? "Client · inference only. Viewer · monitoring only. Operator · control and inference. Admin · operator plus configuration and installs. Only the owner manages users. API keys share service history."
+        ? "Create an account, set its password and assign services in Settings. Clients can run models. Viewers monitor only. Operators also control services. Admins manage configuration and grants."
         : "Approved packages only. Files are verified before registration. Existing files are never replaced.";
+      if (mode === "grants") {
+        $("manageTitle").textContent = "Service access";
+        $("manageHint").textContent =
+          "New users start with no services. Admins have access to every service. Changes apply to existing keys.";
+      }
       dialog.showModal();
       loadManagement();
     };
+}
+
+{
+  const authFailure =
+    "Check your sign-in details and use a fresh authenticator code if configured.";
+  const me = (body) => request("me", "POST", body);
+  async function signin(body) {
+    const res = await fetch("/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok)
+      throw Error(
+        res.status === 429
+          ? "Too many requests. Retry in one minute."
+          : authFailure,
+      );
+    return res.json();
+  }
+  async function passkey(register, body) {
+    if (location.hostname !== "localhost")
+      throw Error(
+        "Open this dashboard at http://localhost:" +
+          location.port +
+          " to use passkeys.",
+      );
+    const api = register ? me : signin;
+    const kind = register ? "register" : "passkey";
+    const { options, nonce } = await api({ ...body, action: kind + "-start" });
+    if (!window.PublicKeyCredential?.parseCreationOptionsFromJSON)
+      throw Error("Use a browser with WebAuthn JSON support.");
+    if (register) {
+      options.authenticatorSelection = {
+        ...options.authenticatorSelection,
+        residentKey: "required",
+        requireResidentKey: true,
+        userVerification: "required",
+      };
+    }
+    const publicKey = register
+      ? PublicKeyCredential.parseCreationOptionsFromJSON(options)
+      : PublicKeyCredential.parseRequestOptionsFromJSON(options);
+    const cred = await navigator.credentials[register ? "create" : "get"]({
+      publicKey,
+    });
+    return api({
+      action: kind + "-finish",
+      nonce,
+      name: body.name,
+      code: body.code,
+      credential: { id: cred.id, ...cred.toJSON().response },
+    });
+  }
+  async function connect(withPasskey) {
+    const body = {
+      action: "login",
+      name: $("loginName").value.trim(),
+      code: $("loginCode").value,
+    };
+    if (!body.name) {
+      $("loginName").reportValidity();
+      return;
+    }
+    $("accessError").textContent = "";
+    try {
+      const result = withPasskey
+        ? await passkey(false, body)
+        : await signin({ ...body, password: $("loginPassword").value });
+      token = result.session;
+      await refresh();
+    } catch (e) {
+      $("accessError").textContent = e.message;
+    } finally {
+      $("loginPassword").value = $("loginCode").value = "";
+    }
+  }
+  $("signIn").onsubmit = (e) => {
+    e.preventDefault();
+    connect(false);
+  };
+  $("usePasskey").onclick = () => connect(true);
+  const dialog = $("security");
+  let nonce = "";
+  function wipe() {
+    nonce = "";
+    for (const id of [
+      "personalSecret",
+      "currentPassword",
+      "currentCode",
+      "nextPassword",
+    ])
+      $(id).value = "";
+    $("revealPersonal").hidden = $("otpSetup").hidden = true;
+    $("otpSeed").textContent = "";
+    $("otpImage").removeAttribute("src");
+    $("personalKeys").replaceChildren();
+  }
+  $("exitSecurity").onclick = () => {
+    wipe();
+    dialog.close();
+  };
+  dialog.onclose = wipe;
+  $("personalSecret").onclick = (e) => e.target.select();
+  let pending = false;
+  async function security(action, id) {
+    if (pending) return;
+    pending = true;
+    $("securityMessage").textContent = "";
+    try {
+      const body = { action, id };
+      if (!["info", "issue", "revoke"].includes(action))
+        Object.assign(body, {
+          password: $("currentPassword").value,
+          code: $("currentCode").value,
+          nonce,
+        });
+      if (action === "password") body.new_password = $("nextPassword").value;
+      const result =
+        action === "register" ? await passkey(true, body) : await me(body);
+      if (result.signed_out) {
+        location.reload();
+        return;
+      }
+      if (!dialog.open) return;
+      if (action === "totp-start") {
+        nonce = result.nonce;
+        const img = new Blob([result.options.svg], { type: "image/svg+xml" });
+        const url = URL.createObjectURL(img);
+        $("otpImage").onload = () => URL.revokeObjectURL(url);
+        $("otpImage").src = url;
+        $("otpSeed").textContent = result.options.seed;
+        $("otpSetup").hidden = false;
+        $("currentCode").focus();
+        return;
+      }
+      $("personalSecret").value = result.secret || "";
+      $("revealPersonal").hidden = !result.secret;
+      const info = action === "info" ? result : await me({ action: "info" });
+      $("personalKeys").replaceChildren(
+        ...info.keys.map((k) => {
+          const line = node("div", "", "actions");
+          line.append(
+            node(
+              "small",
+              k.id.slice(0, 10) +
+                " · " +
+                new Date(k.issued * 1000).toLocaleString(),
+            ),
+            button("Revoke", () => {
+              if (confirm("Revoke this key?")) security("revoke", k.id);
+            }),
+          );
+          return line;
+        }),
+      );
+      $("registerPasskey").textContent = info.passkey
+        ? "Remove passkey"
+        : "Add passkey";
+      $("registerPasskey").onclick = () =>
+        security(info.passkey ? "remove-passkey" : "register");
+      $("toggleOtp").textContent = info.totp ? "Disable 2FA" : "Set up 2FA";
+      $("toggleOtp").onclick = () =>
+        security(info.totp ? "remove-totp" : "totp-start");
+    } catch (e) {
+      $("securityMessage").textContent =
+        e.message === errors[401] ? authFailure : e.message;
+      if (action === "totp-confirm") {
+        $("otpSetup").hidden = true;
+        $("securityMessage").textContent += " Restart setup to try again.";
+      }
+    } finally {
+      pending = false;
+    }
+  }
+  $("personal").onclick = () => {
+    wipe();
+    dialog.showModal();
+    $("issuePersonal").hidden = snapshot.role === "viewer";
+    security("info");
+  };
+  $("issuePersonal").onclick = () => security("issue");
+  $("confirmOtp").onclick = () => security("totp-confirm");
+  $("changePassword").onclick = () => security("password");
 }

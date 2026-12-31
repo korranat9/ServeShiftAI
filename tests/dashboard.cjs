@@ -46,6 +46,7 @@ const { chromium } = require("playwright-core"),
     await page.selectOption("#theme", "light");
     await page.reload();
     await page.waitForSelector("html[data-theme=light]");
+    await page.click("#recovery summary");
     await page.fill("#secret", process.env.TEST_ADMIN);
     await page.click("#access button");
     const go = async (tab) => {
@@ -68,11 +69,23 @@ const { chromium } = require("playwright-core"),
     await page.click("#accounts");
     await page.fill("#personName", "tester");
     await page.click("#createPerson button");
-    await page.getByText("Issue API key", { exact: true }).click();
+    await page
+      .locator("#manageRows")
+      .getByText("Issue API key", { exact: true })
+      .click();
     await page.waitForSelector("#issuedSecret");
     assert((await page.inputValue("#issuedSecret")).startsWith("ssa_"));
     await page.click("#manageClose");
     assert(!(await page.inputValue("#issuedSecret")));
+    await page.click("#grants");
+    await page.locator(".grantGrid input").first().check();
+    await page.getByRole("button", { name: "Save access" }).click();
+    await page.getByText("Access updated.", { exact: true }).waitFor();
+    await page.click("#manageClose");
+    await page.click("#grants");
+    await page.locator(".grantGrid input").first().waitFor();
+    assert(await page.locator(".grantGrid input").first().isChecked());
+    await page.click("#manageClose");
     await go("services");
     await page.click("#packages");
     await page.getByText(/No packages configured/).waitFor();

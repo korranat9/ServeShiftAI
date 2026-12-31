@@ -1618,3 +1618,51 @@ input[type="range"] {
     white-space: nowrap;
   }
 }
+#login {
+  margin-top: 6vh;
+}
+#login summary,
+.resetUser summary {
+  cursor: pointer;
+  color: var(--green);
+  font-weight: 550;
+  padding: 14px 0;
+}
+#signIn label,
+#security label {
+  display: block;
+  margin: 14px 0;
+}
+#signIn input,
+#security input,
+.resetUser input {
+  width: 100%;
+  display: block;
+  margin-top: 6px;
+}
+#security hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 22px 0;
+}
+#securityMessage {
+  color: var(--danger);
+}
+#otpSeed {
+  display: block;
+  overflow-wrap: anywhere;
+  font-family: monospace;
+}
+.grantGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+#manageRows label.check {
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.resetUser button {
+  margin-top: 8px;
+}

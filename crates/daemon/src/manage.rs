@@ -7,12 +7,24 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use registry::accounts::Accounts;
+use registry::accounts::{Accounts, Identity};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
+#[derive(Clone)]
+pub struct StreamAccess(Accounts, Option<[u8; 32]>);
+impl StreamAccess {
+    pub async fn valid(&self, uid: &str, service: &str) -> bool {
+        let Some(key) = self.1 else {
+            return uid.is_empty();
+        };
+        let accounts = self.0.clone();
+        matches!(tokio::task::spawn_blocking(move||accounts.lookup(&key)).await,
+   Ok(Ok(Some(user))) if user.scope=="api" && user.role!="viewer" && user.uid==uid && user.allows(service))
+    }
+}
 #[derive(Clone)]
 pub struct Auth(pub Accounts, pub String, pub bool);
 pub async fn authenticate(
@@ -27,32 +39,40 @@ pub async fn authenticate(
         .and_then(|x| x.strip_prefix("Bearer "))
         .unwrap_or("");
     let deny = || Problem(StatusCode::UNAUTHORIZED, "unauthorized").into_response();
-    let role = if bool::from(expected.as_bytes().ct_eq(token.as_bytes())) {
-        "owner".to_owned()
+    let digest = Sha256::digest(token.as_bytes());
+    let who = if bool::from(expected.as_bytes().ct_eq(token.as_bytes())) {
+        Identity {
+            name: String::new(),
+            uid: String::new(),
+            role: "owner".into(),
+            scope: "legacy".into(),
+            services: None,
+        }
     } else {
         if !token.starts_with("ssa_") {
             return deny();
         }
-        let digest = Sha256::digest(token.as_bytes());
-        let Ok(Ok(Some((role, scope)))) =
-            tokio::task::spawn_blocking(move || accounts.lookup(&digest)).await
+        let lookup = accounts.clone();
+        let Ok(Ok(Some(who))) = tokio::task::spawn_blocking(move || lookup.lookup(&digest)).await
         else {
             return deny();
         };
-        if (console && (scope != "console" || role == "client"))
-            || (!console && (scope != "api" || role == "viewer"))
+        if console == (who.scope == "api")
+            || (!console && who.role == "viewer")
+            || (who.scope == "console" && who.role == "client")
         {
             return deny();
         }
-        role
+        who
     };
+    let path = req.uri().path();
     if console {
-        let path = req.uri().path();
-        let allowed = match role.as_str() {
+        let allowed = match who.role.as_str() {
             "owner" => true,
             "admin" => path != "/admin/accounts",
+            _ if path == "/admin/me" => who.scope == "session",
             "operator" if req.method() == Method::POST => path.starts_with("/admin/services/"),
-            "operator" | "viewer" => {
+            "operator" | "client" | "viewer" => {
                 req.method() == Method::GET
                     && (path == "/admin/status" || path.starts_with("/admin/services/"))
             }
@@ -61,8 +81,22 @@ pub async fn authenticate(
         if !allowed {
             return Problem(StatusCode::FORBIDDEN, "forbidden").into_response();
         }
-        req.extensions_mut().insert(role);
     }
+    if let Some(s) = path
+        .strip_prefix("/admin/services/")
+        .or_else(|| path.strip_prefix("/services/"))
+        .or_else(|| path.strip_prefix("/comfy/"))
+        && !who.allows(s.split('/').next().unwrap_or(""))
+    {
+        return Problem(StatusCode::NOT_FOUND, "not_found").into_response();
+    }
+    if !console {
+        req.extensions_mut().insert(StreamAccess(
+            accounts,
+            (!who.uid.is_empty()).then(|| digest.into()),
+        ));
+    }
+    req.extensions_mut().insert(who);
     next.run(req).await
 }
 
@@ -74,12 +108,19 @@ struct Change {
     role: Option<String>,
     enabled: Option<bool>,
     scope: Option<String>,
+    services: Option<Vec<String>>,
+    password: Option<String>,
 }
 fn invalid() -> Problem {
     Problem(StatusCode::UNPROCESSABLE_ENTITY, "invalid_account_action")
 }
 async fn change(State(db): State<Accounts>, Json(c): Json<Change>) -> Result<Json<Value>, Problem> {
     tokio::task::spawn_blocking(move || {
+        if c.action == "password" {
+            crate::login::reset(&db, &c.name, c.password.as_deref().ok_or_else(invalid)?)
+                .map_err(|_| invalid())?;
+            return Ok(Json(json!({"ok":true})));
+        }
         if c.action == "issue" {
             let id = Uuid::new_v4().simple().to_string();
             let secret = format!("ssa_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
@@ -109,6 +150,30 @@ async fn change(State(db): State<Accounts>, Json(c): Json<Change>) -> Result<Jso
 }
 pub fn routes(accounts: Accounts) -> Router<crate::api::App> {
     Router::new()
+        .route(
+            "/admin/grants",
+            get(|State(db): State<Accounts>| async move {
+                let data = db.list().map_err(|_| invalid())?;
+                Ok::<_, Problem>(Json(json!({"users":data["users"]})))
+            })
+            .post(
+                |State(db): State<Accounts>, Json(c): Json<Change>| async move {
+                    if c.action != "limit" && c.action != "all" {
+                        return Err(invalid());
+                    }
+                    db.policy(
+                        &c.name,
+                        if c.action == "all" {
+                            None
+                        } else {
+                            Some(c.services.ok_or_else(invalid)?)
+                        },
+                    )
+                    .map_err(|_| invalid())?;
+                    Ok(Json(json!({"ok":true})))
+                },
+            ),
+        )
         .route(
             "/admin/accounts",
             get(|State(db): State<Accounts>| async move {

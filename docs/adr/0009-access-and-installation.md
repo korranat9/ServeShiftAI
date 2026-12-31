@@ -1,6 +1,6 @@
 # 0009. Local access and approved installation
 
-Status: accepted
+Status: accepted. [ADR 0010](0010-account-isolation.md) replaces the access and sign-in model below.
 
 ## Decision
 
@@ -68,10 +68,7 @@ service object and a files array. Each file declares an absolute target, a
 local absolute source or HTTPS URL, bytes and lowercase sha256. An empty array
 registers a service whose dependencies are already installed.
 
-Open **Settings → Users & keys** as owner. Create a user, choose the role, then issue a
-key and save it immediately. Console keys go in the sign-in form. API keys go
-in the API explorer or the Authorization bearer header. For rotation, issue
-and verify a replacement before revoking the old key by ID.
+For account provisioning, see [the updated setup](0010-account-isolation.md).
 
 ## Verification
 

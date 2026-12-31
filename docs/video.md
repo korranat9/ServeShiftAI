@@ -119,10 +119,10 @@ formats are `mp4`, `png`, `webp` and `jpeg`, verified by filename extension and
 magic bytes. Arbitrary client-authored graphs, multi-file batch outputs and
 multipart image inputs remain outside this boundary.
 
-Use `--archive-max-jobs` (default 50 terminal renders per service) and
+Use `--archive-max-jobs` (default 50 terminal renders per account and service) and
 `--archive-max-mib` (default 512 MiB total media) to bound SQLite growth. Oldest
 completed media blobs expire to `expired` under the byte cap, excess terminal
-rows are pruned per service, and `DELETE /comfy/{service}/history/{id}` removes
+rows are pruned per account and service, and `DELETE /comfy/{service}/history/{id}` removes
 any non-running render immediately.
 
 ## Observed on two RTX 5060 Ti 16 GB cards

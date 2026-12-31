@@ -80,6 +80,7 @@ fn valid_detection(payload: &Value) -> bool {
 }
 
 pub async fn handle(
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
     State(app): State<App>,
     axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     input: Result<Json<Value>, JsonRejection>,
@@ -121,7 +122,8 @@ pub async fn handle(
     let lease = app
         .scheduler
         .acquire_for(|s| {
-            s.aliases.contains(&alias)
+            who.allows(&s.id)
+                && s.aliases.contains(&alias)
                 && match path {
                     "/v1/embeddings" => s.protocol == Protocol::Embeddings,
                     "/v1/responses" => s.protocol == Protocol::ChatResponses,

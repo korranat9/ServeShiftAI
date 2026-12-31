@@ -11,6 +11,8 @@
 
 ### Added
 
+- Private per-account render history, media and events, per-service grants, personal API key management and console sign-in via password or passkey with optional TOTP. New non-admin accounts require explicit service grants.
+
 - Operator-approved one-click packages with verified local or HTTPS assets and examples for E5 and RT-DETR.
 - Owner-managed local accounts, role-based console controls, individual API keys and an opt-in simulated soak test.
 

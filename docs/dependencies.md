@@ -26,6 +26,12 @@ The audit verifies:
 | Crate | Workspace member(s) | Purpose | License |
 | --- | --- | --- | --- |
 | `anyhow` | registry, runtime, daemon | Error propagation | MIT OR Apache-2.0 |
+| `argon2` | daemon | Password hashing | MIT OR Apache-2.0 |
+| `passkey-auth` | daemon | WebAuthn ceremonies | MIT OR Apache-2.0 |
+| `totp-rs` | daemon | Authenticator codes | MIT |
+| `qrcode` | daemon | Local enrollment QR codes | MIT OR Apache-2.0 |
+| `sha2` | daemon | Token digests and model verification | MIT OR Apache-2.0 |
+| `base64` | daemon | Media transport | MIT OR Apache-2.0 |
 | `async-stream` | daemon | Streaming HTTP/SSE bodies | MIT |
 | `axum` | daemon | Loopback HTTP & WebSocket server | MIT |
 | `clap` | daemon | CLI parser | MIT OR Apache-2.0 |
@@ -40,11 +46,11 @@ The audit verifies:
 | `tokio` | runtime, daemon | Async runtime and process control | MIT |
 | `tokio-tungstenite` | daemon | ComfyUI progress WebSocket client | MIT |
 | `uuid` | daemon | Gateway-generated render IDs | Apache-2.0 OR MIT |
-| `tempfile` (dev) | registry, runtime | Isolated test directories | MIT OR Apache-2.0 |
+| `tempfile` | daemon, registry, runtime | Isolated test directories | MIT OR Apache-2.0 |
 
 ## Resolved transitive inventory
 
-As audited against `Cargo.lock` (192 external crates across Unix, Linux, macOS
+As audited against `Cargo.lock` (256 external crates across Unix, Linux, macOS
 and Windows target metadata):
 
 - **0** missing or unknown licenses

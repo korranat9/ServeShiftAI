@@ -40,22 +40,44 @@
     <main class="shell">
       <section id="login">
         <div class="eyebrow">Local console</div>
-        <h1>Connect to your gateway</h1>
-        <p>
-          Enter a console key or the admin token for this daemon. It stays in
-          memory until you lock the console or reload the page.
-        </p>
-        <form id="access">
+        <h1>Sign in</h1>
+        <form id="signIn">
           <label
-            >Console key or admin token<input
-              type="password"
-              id="secret"
-              required
-              autocomplete="off"
-              placeholder="SERVESHIFTAI_ADMIN_TOKEN"
+            >Username<input id="loginName" required autocomplete="username"
           /></label>
-          <button class="primary">Connect</button>
+          <label
+            >Password<input
+              type="password"
+              required
+              id="loginPassword"
+              autocomplete="current-password"
+          /></label>
+          <label
+            >Authenticator code <small>if enabled</small
+            ><input
+              id="loginCode"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              pattern="[0-9]{6}"
+              maxlength="6"
+          /></label>
+          <button class="primary">Sign in</button>
+          <button type="button" id="usePasskey">Sign in with a passkey</button>
         </form>
+        <details id="recovery">
+          <summary>Owner or legacy console access</summary>
+          <form id="access">
+            <label
+              >Console key or admin token<input
+                type="password"
+                id="secret"
+                required
+                autocomplete="off"
+                placeholder="SERVESHIFTAI_ADMIN_TOKEN"
+            /></label>
+            <button class="primary">Connect</button>
+          </form>
+        </details>
         <p role="alert" id="accessError"></p>
       </section>
       <section id="console" hidden>
@@ -173,6 +195,20 @@
         </section>
         <section id="settings" hidden>
           <div class="panel">
+            <div class="preference" id="personalPref" hidden>
+              <div>
+                <h2 id="personalTitle">My account</h2>
+                <p>Manage sign-in methods and personal API keys.</p>
+              </div>
+              <button id="personal">Security &amp; API keys</button>
+            </div>
+            <div class="preference" id="grantPref" hidden>
+              <div>
+                <h2>Service access</h2>
+                <p>Choose the services available to each user.</p>
+              </div>
+              <button id="grants">Service access</button>
+            </div>
             <div class="preference" id="accessPref">
               <div>
                 <h2>Users &amp; keys</h2>
@@ -943,6 +979,64 @@
           <button id="hideIssued">Done</button>
         </section>
         <div id="manageRows"></div>
+      </div>
+    </dialog>
+    <dialog id="security" aria-labelledby="securityTitle">
+      <div class="panelbar">
+        <h2 id="securityTitle">My account</h2>
+        <button id="exitSecurity">Close</button>
+      </div>
+      <div class="manageBody">
+        <div role="status" id="securityMessage"></div>
+        <h3>Personal API keys</h3>
+        <div id="personalKeys"></div>
+        <button id="issuePersonal">Issue API key</button>
+        <label id="revealPersonal" hidden
+          >Copy this key now. It appears only once.<input
+            readonly
+            id="personalSecret"
+            autocomplete="off"
+        /></label>
+        <hr />
+        <h3>Sign-in methods</h3>
+        <p>
+          Changes sign you out on every device. Use a fresh code if two-factor
+          authentication is on.
+        </p>
+        <label
+          >Current password<input
+            id="currentPassword"
+            type="password"
+            autocomplete="current-password"
+        /></label>
+        <label
+          >Authenticator code<input
+            inputmode="numeric"
+            id="currentCode"
+            maxlength="6"
+            autocomplete="one-time-code"
+        /></label>
+        <div class="actions">
+          <button id="registerPasskey">Add passkey</button
+          ><button id="toggleOtp">Set up 2FA</button>
+        </div>
+        <div hidden id="otpSetup">
+          <img
+            id="otpImage"
+            width="212"
+            alt="Scan with your authenticator"
+          /><small id="otpSeed"></small
+          ><button id="confirmOtp">Confirm code</button>
+        </div>
+        <label
+          >New password<input
+            type="password"
+            id="nextPassword"
+            autocomplete="new-password"
+            minlength="12"
+            placeholder="At least 12 characters"
+        /></label>
+        <button id="changePassword">Change password</button>
       </div>
     </dialog>
   </body>

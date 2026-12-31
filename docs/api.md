@@ -54,7 +54,7 @@ auth, including the WebSocket handshake. History, deletion and downloads require
 the service to be enabled. They consume no GPU slots. Pass `--workflows <file>`
 at daemon startup to bind an operator-reviewed workflow specification (video or
 still image) to a ComfyUI service ID; services without an entry use the built-in
-Wan 2.2 graph. `--archive-max-jobs` (default 50 terminal renders per service)
+Wan 2.2 graph. `--archive-max-jobs` (default 50 terminal renders per account and service)
 and `--archive-max-mib` (default 512 MiB total media) bound SQLite retention.
 
 | Method | Route | Behavior |
@@ -67,7 +67,7 @@ and `--archive-max-mib` (default 512 MiB total media) bound SQLite retention.
 | DELETE | `/history/{id}` | Delete a completed or failed render (`204`); returns `409` while running. |
 | POST | `/interrupt` | Send a scoped interrupt for a running `prompt_id`. Check history for the outcome. |
 | GET | `/view?filename={id}.{ext}` | Retrieve the archived output (`mp4`, `png`, `webp` or `jpg`) with its recorded media type. |
-| WS | `/ws` | Receive service-wide `progress` and terminal `executing` events keyed by `data.prompt_id`. |
+| WS | `/ws` | Receive account-scoped `progress` and terminal `executing` events keyed by `data.prompt_id`. |
 
 A running entry may have a `progress` object with `value` and `max`. Terminal
 states are `success`, `error`, `narration_error` (or workflow-declared node
@@ -197,7 +197,7 @@ Status reports an optional idle_wait_ms countdown. See [idle policy](idle.md).
 
 ## Installation and accounts
 
-See [access roles and installation](adr/0009-access-and-installation.md).
+See [account setup](adr/0010-account-isolation.md) and [package installation](adr/0009-access-and-installation.md).
 The status response includes the authenticated console role. A valid key
 without the required administrative role returns 403. Missing, revoked and
 wrong-scope credentials return 401.
@@ -211,3 +211,18 @@ wrong-scope credentials return 401.
   registration state without source or target paths. `POST /admin/packages/{id}`
   returns the new revision, 409 for contention or duplicate registration,
   422 for invalid configuration or 502 for a file transfer or verification failure.
+
+### Sessions and service grants
+
+- `POST /auth/login` with action `login`, name, password and optional code
+  returns a console session. Passkeys use `passkey-start` and `passkey-finish`
+  with a single-use nonce. Challenges expire after two minutes.
+- `POST /admin/me` requires a signed-in session bearer. Actions include
+  `info`, `issue`, `revoke` with key ID, `logout`, `password`, `register-start`,
+  `register-finish`, `totp-start`, `totp-confirm`, `remove-passkey` and `remove-totp`.
+- Owner-only `POST /admin/accounts` action `password` takes name and password.
+  This resets the user's sign-in methods and invalidates sessions.
+- Owners and admins can read `GET /admin/grants`. Send `POST /admin/grants`
+  with name, action `limit` and a services array of service IDs, or action
+  `all` to include future services. Unavailable services are excluded from
+  model listings and published schemas. Direct requests return 404.

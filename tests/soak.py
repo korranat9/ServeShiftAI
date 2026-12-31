@@ -38,6 +38,7 @@ def run(directory, seconds, interval):
             def account(action, **extra):
                 return call("/admin/accounts", admin, dict(action=action, **extra))
             account("create", name="probe", role="client")
+            call("/admin/grants", admin, dict(action="limit", name="probe", services=["demo"]))
             start = time.monotonic()
             count = 0
             with (directory / "samples.jsonl").open("x", buffering=1) as samples:

@@ -10,9 +10,12 @@ use serde_json::{Value, json};
 
 const SAMPLE_PNG_DATA_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-pub async fn published(State(app): State<App>) -> Json<Value> {
+pub async fn published(
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
+    State(app): State<App>,
+) -> Json<Value> {
     let mut all = app.scheduler.snapshot().catalog.services;
-    all.retain(|s| s.enabled && s.idle.is_none());
+    all.retain(|s| who.allows(&s.id) && s.enabled && s.idle.is_none());
     Json(describe(&all, &app.workflows))
 }
 pub async fn single(

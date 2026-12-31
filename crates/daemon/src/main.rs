@@ -3,6 +3,7 @@ mod chat;
 mod cli;
 mod comfy;
 mod custom;
+mod login;
 mod manage;
 mod packages;
 mod schema;
@@ -26,6 +27,9 @@ struct Args {
     db: PathBuf,
     #[arg(long,default_value_t=8484,value_parser=clap::value_parser!(u16).range(1024..))]
     port: u16,
+    /// Browser-facing localhost port for passkeys over SSH tunnels.
+    #[arg(long)]
+    passkey_port: Option<u16>,
     /// Additional slot limit across all controllers.
     #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u16).range(1..=128))]
     slots: u16,
@@ -114,7 +118,12 @@ async fn main() -> Result<()> {
     let router = api::routes(
         scheduler.clone(),
         client,
-        (admin, user, accounts),
+        (
+            admin,
+            user,
+            accounts,
+            args.passkey_port.unwrap_or(args.port),
+        ),
         jobs,
         workflows,
         packages,

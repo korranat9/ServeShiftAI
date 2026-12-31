@@ -7,6 +7,29 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[derive(Clone, Debug)]
+pub struct Identity {
+    pub name: String,
+    pub uid: String,
+    pub role: String,
+    pub scope: String,
+    pub services: Option<Vec<String>>,
+}
+impl Identity {
+    pub fn allows(&self, id: &str) -> bool {
+        self.services
+            .as_ref()
+            .is_none_or(|v| v.iter().any(|s| s == id))
+    }
+    pub fn partition(&self, id: &str) -> String {
+        if self.uid.is_empty() {
+            id.to_owned()
+        } else {
+            format!("{}:{id}", self.uid)
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Accounts(Arc<Mutex<Connection>>);
 impl Accounts {
@@ -14,23 +37,96 @@ impl Accounts {
         let db = Connection::open(path)?;
         db.execute_batch("PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS people(name TEXT PRIMARY KEY, role TEXT NOT NULL, enabled INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS access_keys(id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES people(name) ON DELETE CASCADE, scope TEXT NOT NULL, digest BLOB UNIQUE NOT NULL, issued INTEGER NOT NULL);")?;
+CREATE TABLE IF NOT EXISTS access_keys(id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES people(name) ON DELETE CASCADE, scope TEXT NOT NULL, digest BLOB UNIQUE NOT NULL, issued INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS identities(
+ name TEXT PRIMARY KEY REFERENCES people(name) ON DELETE CASCADE,
+ uid TEXT UNIQUE NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+ grants TEXT, settings TEXT NOT NULL DEFAULT '{}');
+INSERT OR IGNORE INTO identities(name) SELECT name FROM people;
+CREATE TRIGGER IF NOT EXISTS identity_created AFTER INSERT ON people
+BEGIN INSERT INTO identities(name,grants) VALUES(new.name,'[]'); END;
+CREATE TABLE IF NOT EXISTS sessions(
+ digest BLOB PRIMARY KEY, uid TEXT NOT NULL REFERENCES identities(uid) ON DELETE CASCADE, expires INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS invalidate_session AFTER UPDATE ON people
+BEGIN DELETE FROM sessions WHERE uid=(SELECT uid FROM identities WHERE name=new.name); END;
+DELETE FROM sessions WHERE expires<=unixepoch();")?;
         Ok(Self(Arc::new(Mutex::new(db))))
     }
-    pub fn lookup(&self, digest: &[u8]) -> Result<Option<(String, String)>> {
+    pub fn lookup(&self, digest: &[u8]) -> Result<Option<Identity>> {
         let db = self.0.lock().unwrap();
-        Ok(db
-            .query_row(
-                "SELECT role,scope FROM people JOIN access_keys ON name=owner
-             WHERE enabled=1 AND digest=?",
-                [digest],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?)
+        let row=db.query_row(
+ "SELECT name,uid,role,scope,grants FROM people JOIN identities USING(name)
+ JOIN (SELECT owner,scope FROM access_keys WHERE digest=?1
+ UNION ALL SELECT name,'session' FROM sessions JOIN identities USING(uid) WHERE digest=?1 AND expires>unixepoch()) ON name=owner
+ WHERE enabled AND (scope!='console' OR json_extract(settings,'$.password') IS NULL)",[digest],|r|Ok((r.get(0)?,r.get(1)?,r.get::<_,String>(2)?,r.get(3)?,r.get::<_,Option<String>>(4)?))).optional()?;
+        let Some((name, uid, role, scope, grants)) = row else {
+            return Ok(None);
+        };
+        let services = if role == "admin" {
+            None
+        } else {
+            grants.map(|v| serde_json::from_str(&v)).transpose()?
+        };
+        Ok(Some(Identity {
+            name,
+            uid,
+            role,
+            scope,
+            services,
+        }))
+    }
+    pub fn policy(&self, name: &str, services: Option<Vec<String>>) -> Result<()> {
+        let db = self.0.lock().unwrap();
+        ensure!(db.execute("UPDATE identities SET grants=? WHERE name=? AND name IN (SELECT name FROM people WHERE role!='admin')",params![services.map(|v|json!(v).to_string()),name])?==1,"invalid policy");
+        Ok(())
+    }
+    pub fn security(&self, name: &str) -> Result<(String, String)> {
+        let db = self.0.lock().unwrap();
+        Ok(db.query_row(
+            "SELECT uid,settings FROM identities JOIN people USING(name) WHERE name=? AND enabled",
+            [name],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+    pub fn commit_security(
+        &self,
+        uid: &str,
+        old: &str,
+        new: &str,
+        reset: bool,
+        session: Option<&[u8]>,
+    ) -> Result<()> {
+        let mut db = self.0.lock().unwrap();
+        let tx = db.transaction()?;
+        ensure!(tx.execute("UPDATE identities SET settings=?1 WHERE uid=?2 AND settings=?3 AND name IN (SELECT name FROM people WHERE enabled)",params![new,uid,old])?==1,"stale security settings");
+        tx.execute("DELETE FROM sessions WHERE expires<=unixepoch()", [])?;
+        if reset {
+            tx.execute("DELETE FROM sessions WHERE uid=?", [uid])?;
+            tx.execute("DELETE FROM access_keys WHERE owner=(SELECT name FROM identities WHERE uid=?) AND scope='console'",[uid])?;
+        }
+        if let Some(hash) = session {
+            tx.execute(
+                "INSERT INTO sessions VALUES(?,?,unixepoch()+28800)",
+                params![hash, uid],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn logout(&self, digest: &[u8]) -> Result<()> {
+        self.0
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM sessions WHERE digest=?", [digest])?;
+        Ok(())
+    }
+    pub fn revoke_own(&self, uid: &str, id: &str) -> Result<()> {
+        ensure!(self.0.lock().unwrap().execute("DELETE FROM access_keys WHERE owner=(SELECT name FROM identities WHERE uid=?) AND id=? AND scope='api'",params![uid,id])?==1,"missing key");
+        Ok(())
     }
     pub fn list(&self) -> Result<Value> {
         let db = self.0.lock().unwrap();
-        let mut users = db.prepare("SELECT name,role,enabled FROM people ORDER BY name")?;
+        let mut users = db.prepare("SELECT name,role,enabled,grants,json_extract(settings,'$.password') IS NOT NULL FROM people JOIN identities USING(name) ORDER BY name")?;
         let mut keys =
             db.prepare("SELECT id,owner,scope,issued FROM access_keys ORDER BY issued")?;
         let users = users
@@ -38,7 +134,7 @@ CREATE TABLE IF NOT EXISTS access_keys(id TEXT PRIMARY KEY, owner TEXT NOT NULL 
                 Ok(json!({
                     "name":r.get::<_,String>(0)?,
                     "role":r.get::<_,String>(1)?,
-                    "enabled":r.get::<_,bool>(2)?
+                    "enabled":r.get::<_,bool>(2)?, "services":r.get::<_,Option<String>>(3)?.and_then(|v|serde_json::from_str::<Value>(&v).ok()),"has_password":r.get::<_,bool>(4)?
                 }))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -88,7 +184,7 @@ CREATE TABLE IF NOT EXISTS access_keys(id TEXT PRIMARY KEY, owner TEXT NOT NULL 
         let count = db.execute(
             "INSERT INTO access_keys SELECT ?1,name,?2,?3,unixepoch()
              FROM people WHERE name=?4 AND enabled AND
-             ((?2='api' AND role!='viewer') OR (?2='console' AND role!='client'))",
+             ((?2='api' AND role!='viewer') OR (?2='console' AND role!='client' AND name IN (SELECT name FROM identities WHERE json_extract(settings,'$.password') IS NULL)))",
             params![id, scope, digest, owner],
         )?;
         ensure!(count == 1, "invalid scope");

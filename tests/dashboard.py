@@ -14,5 +14,9 @@ if __name__ == "__main__":
             ["node", "tests/dashboard.cjs"], cwd=ROOT, check=True, timeout=60,
             env=dict(os.environ, TEST_ADMIN=ADMIN, TEST_API=API, TEST_PORT=str(harness.port)),
         )
+        subprocess.run(
+            ["node", "tests/identity.cjs"], cwd=ROOT, check=True, timeout=60,
+            env=dict(os.environ, TEST_ADMIN=ADMIN, TEST_API=API, TEST_PORT=str(harness.port)),
+        )
     finally:
         harness.doCleanups()

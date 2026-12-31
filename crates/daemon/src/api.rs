@@ -47,14 +47,17 @@ impl From<Failure> for Problem {
         }
     }
 }
-async fn models(State(a): State<App>) -> Json<Value> {
+async fn models(
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
+    State(a): State<App>,
+) -> Json<Value> {
     let items: Vec<_> = a
         .scheduler
         .snapshot()
         .catalog
         .services
         .into_iter()
-        .filter(|s| s.enabled)
+        .filter(|s| s.enabled && who.allows(&s.id))
         .flat_map(|s| s.aliases)
         .map(|id| json!({"object":"model","id":id,"created":0,"owned_by":"local"}))
         .collect();
@@ -63,15 +66,21 @@ async fn models(State(a): State<App>) -> Json<Value> {
 #[derive(serde::Serialize)]
 struct AdminStatus {
     role: String,
+    username: String,
+    session: bool,
     #[serde(flatten)]
     snapshot: runtime::Snapshot,
     workflow_names: std::collections::BTreeMap<String, String>,
 }
 async fn status(
     State(a): State<App>,
-    axum::Extension(role): axum::Extension<String>,
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
 ) -> Json<AdminStatus> {
-    let snapshot = a.scheduler.snapshot();
+    let mut snapshot = a.scheduler.snapshot();
+    snapshot.catalog.services.retain(|s| who.allows(&s.id));
+    snapshot.services.retain(|s| who.allows(&s.id));
+    snapshot.queue.retain(|t| who.allows(&t.service));
+    snapshot.profiles.retain(|id, _| who.allows(id));
     let workflow_names = snapshot
         .catalog
         .services
@@ -84,7 +93,9 @@ async fn status(
         })
         .collect();
     Json(AdminStatus {
-        role,
+        role: who.role,
+        username: who.name,
+        session: who.scope == "session",
         snapshot,
         workflow_names,
     })
@@ -111,11 +122,12 @@ async fn control(
 pub fn routes(
     scheduler: Scheduler,
     client: reqwest::Client,
-    (admin, user, accounts): (String, String, registry::accounts::Accounts),
+    (admin, user, accounts, port): (String, String, registry::accounts::Accounts, u16),
     jobs: registry::jobs::Jobs,
     workflows: Workflows,
     packages: Vec<crate::packages::Package>,
 ) -> Router {
+    let login = crate::login::Login::new(accounts.clone(), port);
     let inference = Router::new()
         .merge(crate::comfy::routes())
         .route("/v1/models", get(models))
@@ -146,12 +158,13 @@ pub fn routes(
         .route("/admin/services/{id}/{action}", post(control))
         .route("/admin/openapi", post(crate::custom::preview))
         .merge(crate::manage::routes(accounts.clone()))
+        .merge(login.private())
         .merge(crate::packages::routes(packages, scheduler.clone()))
         .route_layer(middleware::from_fn_with_state(
             Auth(accounts, admin, true),
             authenticate,
         ));
-    Router::new().merge(inference).merge(control)
+    Router::new().merge(inference).merge(control).merge(login.public())
         .route("/health",get(||async{Json(json!({"ok":true}))}))
         .route("/",get(||async{Html(include_str!("../../../web/index.html"))}))
         .route("/charts.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/charts.js"))}))

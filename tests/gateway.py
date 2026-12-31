@@ -56,6 +56,52 @@ class Gateway(unittest.TestCase):
         self.spec = self.catalog["services"][0]
         self.spec.update(backend="process", port=self.upstream, idle_ms=2000)
 
+    def person(self, name):
+        def manage(action, **fields):
+            return self.call("/admin/accounts", ADMIN, "POST", dict(action=action, name=name, **fields))
+        self.assertEqual(manage("create", role="client")[0], 200)
+        return manage("issue", scope="api")[1]["secret"]
+
+    def allow(self, name, services):
+        self.assertEqual(self.call("/admin/grants", ADMIN, "POST",
+                                   dict(action="limit", name=name, services=services))[0], 200)
+
+    def test_password_session_grants_and_totp(self):
+        import base64
+        import hmac
+        user = self.person("alice")
+        self.assertEqual(self.call("/v1/models", user)[1]["data"], [])
+        self.assertEqual(self.call("/v1/chat/completions", user, "POST", self.request)[0], 404)
+        self.assertNotIn("/v1/chat/completions", self.call("/openapi.json", user)[1]["paths"])
+        password = secrets.token_hex(18)
+        self.assertEqual(self.call("/admin/accounts", ADMIN, "POST",
+                                   dict(action="password", name="alice", password=password))[0], 200)
+        def login(code=""):
+            return self.call("/auth/login", "", "POST", dict(action="login", name="alice",
+                                                             password=password, code=code))
+        session = login()[1]["session"]
+        self.assertEqual(self.call("/v1/models", session)[0], 401)
+        self.assertEqual(self.call("/admin/status", session)[1]["services"], [])
+        self.assertEqual(self.call("/admin/grants", session)[0], 403)
+        self.assertEqual(self.call("/admin/services/demo/start", session, "POST")[0], 403)
+        self.allow("alice", ["demo"])
+        self.assertEqual(self.call("/v1/chat/completions", user, "POST", self.request)[0], 200)
+        self.assertEqual(len(self.call("/admin/status", session)[1]["services"]), 1)
+        self.allow("alice", [])
+        self.assertEqual(self.call("/v1/chat/completions", user, "POST", self.request)[0], 404)
+        setup = self.call("/admin/me", session, "POST", dict(action="totp-start", password=password))[1]
+        seed = setup["options"]["seed"]
+        key = base64.b32decode(seed + "=" * (-len(seed) % 8))
+        digest = hmac.digest(key, (int(time.time()) // 30).to_bytes(8, "big"), "sha1")
+        offset = digest[-1] & 15
+        code = str((int.from_bytes(digest[offset:offset+4], "big") & 0x7fffffff) % 1000000).zfill(6)
+        self.assertEqual(self.call("/admin/me", session, "POST", dict(action="totp-confirm",
+                         nonce=setup["nonce"], code=code))[0], 200)
+        self.assertEqual(self.call("/admin/status", session)[0], 401)
+        self.assertEqual(login()[0], 401)
+        self.assertEqual(login(code)[0], 401)
+        self.assertNotIn(seed, json.dumps(self.call("/admin/accounts", ADMIN)))
+
     def test_account_scopes_roles_and_revocation(self):
         def change(action, name="sam", **fields):
             return self.call("/admin/accounts", ADMIN, "POST",
@@ -278,6 +324,33 @@ class Gateway(unittest.TestCase):
         schema = self.call("/openapi.json")[1]["paths"]
         self.assertIn("image/png", schema[root + "view"]["get"]["responses"]["200"]["content"])
         self.assertIn("delete", schema[root + "history/{id}"])
+
+        alice, bob = self.person("alice"), self.person("bob")
+        self.assertEqual(self.call(root + "history", bob)[0], 404)
+        self.allow("alice", ["demo"])
+        self.allow("bob", ["demo"])
+        code, ticket = self.call(root + "prompt", alice, "POST", body)
+        self.assertEqual(code, 200)
+        owned = ticket["prompt_id"]
+        self.assertEqual(self.call(root + "interrupt", bob, "POST", ticket)[0], 404)
+        wait(lambda: self.call(root + "history", alice)[1][owned]["status"]["completed"])
+        self.assertEqual(self.call(root + "history", bob)[1], {})
+        self.assertEqual(self.call(root + "history/" + owned, bob)[1], {})
+        self.assertEqual(self.call(root + "queue", bob)[1]["archive"]["stored_media"], 0)
+        self.assertEqual(self.call(root + "history/" + owned, bob, "DELETE")[0], 404)
+        file = root + "view?filename=" + owned + ".png"
+        self.assertEqual(self.raw_call(file, bob)[0], 404)
+        self.assertEqual(self.raw_call(file, API)[0], 404)
+        self.assertEqual(self.raw_call(file, alice)[0], 200)
+        rotated = self.call("/admin/accounts", ADMIN, "POST",
+                            dict(action="issue", name="alice", scope="api"))[1]["secret"]
+        self.assertEqual(self.raw_call(file, rotated)[0], 200)
+        self.allow("alice", [])
+        self.assertEqual(self.raw_call(file, rotated)[0], 404)
+        self.assertEqual(self.call("/admin/accounts", ADMIN, "POST", dict(action="delete", name="alice"))[0], 200)
+        fresh = self.person("alice")
+        self.allow("alice", ["demo"])
+        self.assertEqual(self.raw_call(file, fresh)[0], 404)
 
         ids = []
         for idx in range(3):

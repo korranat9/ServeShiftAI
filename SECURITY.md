@@ -35,3 +35,10 @@ Keep the SQLite file private. Configure `--archive-max-jobs` and
 copies of prompts, logs and media. Protect those directories and backups as
 well. Detection endpoints reject remote URLs and local file paths, requiring
 inline base64 image data URIs within the 8 MiB request cap.
+
+Use [individual accounts](docs/adr/0010-account-isolation.md) and restrict
+service grants before sharing access. The environment owner credential is a
+recovery mechanism outside account 2FA. Restrict access to it, the legacy
+inference token and database backups containing authenticator secrets.
+Archive isolation applies only at the gateway. Keep engine ports and output
+directories inaccessible to API users.

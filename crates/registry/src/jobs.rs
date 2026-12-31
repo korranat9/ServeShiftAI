@@ -228,8 +228,8 @@ impl Jobs {
             |r| r.get(0),
         )?;
         let (stored_media, stored_bytes): (i64, i64) = db.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(LENGTH(video)), 0) FROM renders WHERE video IS NOT NULL",
-            [],
+            "SELECT COUNT(*), COALESCE(SUM(LENGTH(video)), 0) FROM renders WHERE video IS NOT NULL AND service=?",
+            [service],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         Ok(ArchiveStats {
