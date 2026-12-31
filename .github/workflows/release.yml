@@ -46,6 +46,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
@@ -59,8 +60,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          test "${GITHUB_REF_NAME}" = "v$(awk -F'"' '/^version = / {print $2;exit}' Cargo.toml)"
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "Release already published."
+            exit 0
+          fi
           gh release create "${GITHUB_REF_NAME}" \
             artifacts/serveshiftai-*.tar.gz \
-            artifacts/SHA256SUMS \
+            artifacts/SHA256SUMS scripts/install.py \
             --generate-notes \
             --title "ServeShiftAI ${GITHUB_REF_NAME}"

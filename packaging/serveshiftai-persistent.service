@@ -4,6 +4,7 @@ ConditionPathExists=%h/.local/share/serveshiftai/state/registry.sqlite
 
 [Service]
 Type=exec
+Environment=SERVESHIFTAI_MANAGED=1 SERVESHIFTAI_PORT=8484
 WorkingDirectory=%h/.local/share/serveshiftai/state
 UnsetEnvironment=SERVESHIFTAI_ADMIN_TOKEN SERVESHIFTAI_API_TOKEN
 ExecStart=%h/.local/share/serveshiftai/current/serveshiftai --db registry.sqlite --profiles profiles.json --packages packages.json --workflows workflows.json --port 8484 --passkey-port 8484 --slots 3

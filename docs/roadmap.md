@@ -52,7 +52,6 @@ See the [two-card exercise](basalt.md) and [worker ownership limits](adr/0004-id
 
 - [x] Run an initialized gateway under the user service manager without legacy credentials. See [deployment and recovery](adr/0012-persistent-installations.md).
 - [x] Snapshot live SQLite state and configuration, verify integrity and restore into a fresh directory. See `Gateway.test_live_snapshot_and_restore`.
-- [ ] Verify direct private HTTPS access with an explicit origin policy and passkey support.
 
 ## Phase 7 · Operator-managed models (complete)
 
@@ -70,3 +69,14 @@ Operators choose model weights, quantization and inference engines, then configu
 - [x] Deliver opt-in operational alerts.
 
 See [operations and verification](adr/0013-operations.md).
+
+## Version 1.0 · Installation and maintenance
+
+- [x] Install a checked native archive with an interactive wizard.
+- [x] Search settings and expose owner maintenance controls.
+- [x] Create and restore snapshots from the managed Linux dashboard.
+- [x] Search recent gateway events without logging credentials or prompts.
+- [x] Check official releases and activate verified Linux binaries.
+- [x] Package a setup guide and publish a captioned demonstration.
+
+See [owner maintenance](adr/0014-maintenance.md) and the [installation guide](installation.md).

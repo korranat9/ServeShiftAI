@@ -155,6 +155,7 @@ pub fn routes(
         ));
     let control = Router::new()
         .route("/admin/status", get(status))
+        .route("/admin/maintenance", post(crate::maintenance::handle))
         .route(
             "/admin/services/{id}/openapi.json",
             get(crate::schema::single),
@@ -174,12 +175,14 @@ pub fn routes(
     Router::new().merge(inference).merge(control).merge(login.public())
         .route("/health",get(||async{Json(json!({"ok":true}))}))
         .route("/",get(||async{Html(include_str!("../../../web/index.html"))}))
+        .route("/maintenance.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/maintenance.js"))}))
         .route("/operations.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/operations.js"))}))
         .route("/charts.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/charts.js"))}))
         .route("/video.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],concat!("const wanGraph=",include_str!("../../../examples/video/wan.json"),";",include_str!("../../../web/video.js")))}))
         .route("/explorer.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/explorer.js"))}))
         .route("/app.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/app.js"))}))
         .route("/style.css",get(||async{([(header::CONTENT_TYPE,"text/css")],include_str!("../../../web/style.css"))}))
+        .layer(middleware::from_fn(crate::maintenance::observe))
         .layer(middleware::map_response(|mut res:Response|async move{
             let h=res.headers_mut();
             h.insert(header::CACHE_CONTROL,header::HeaderValue::from_static("no-store"));

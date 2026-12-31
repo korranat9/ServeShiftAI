@@ -47,6 +47,18 @@ const crypto = require("node:crypto");
       .getByText(/Synthetic response/)
       .waitFor();
     await page.click("#closeChat");
+    await page.click('nav a[href="#settings"]');
+    await page.fill("#settingFilter", "logs");
+    assert(await page.isHidden("#openUpdates"));
+    await page.click("#openLogs");
+    await page.fill("#sysTools input", "/v1/chat/completions");
+    await page.locator("#sysRows section").first().waitFor();
+    assert(!(await page.innerText("#sysRows")).includes("Hello"));
+    await page.click("#sysClose");
+    await page.fill("#settingFilter", "");
+    await page.click("#openUpdates");
+    await page.getByText("View official releases").waitFor();
+    await page.click("#sysClose");
     await page.click("#lock");
     await page.waitForSelector("#login");
     assert(await page.isHidden("#setup"));

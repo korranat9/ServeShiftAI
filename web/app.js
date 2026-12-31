@@ -117,7 +117,7 @@ async function request(path, method = "GET", payload) {
         typeof payload === "string" ? "text/plain" : "application/json",
     },
     body: typeof payload === "string" ? payload : JSON.stringify(payload),
-    signal: AbortSignal.timeout(path.startsWith("packages/") ? 7200000 : 6000),
+    signal: AbortSignal.timeout(path.startsWith("packages/") ? 7200000 : path === "maintenance" ? 120000 : 6000),
   });
   if (!res.ok)
     throw Error(errors[res.status] || "Gateway unavailable. Try again.");
@@ -213,6 +213,7 @@ function render(s) {
   $("personalPref").hidden = !s.session;
   if (s.session) $("upgradePref").hidden = true;
   $("personalTitle").textContent = s.username || "My account";
+  $("systemPanel").hidden = s.role !== "owner" || !s.session;
   updateOperations(s, canEdit);
   $("grantPref").hidden = $("usagePref").hidden = !canEdit;
   $("accessPref").hidden = s.role !== "owner";
@@ -220,6 +221,7 @@ function render(s) {
   for (const id of ["packages", "resources", "add", "newWorker", "importBtn"])
     $(id).hidden = !canEdit;
 
+  filterSettings();
   const specs = s.catalog.services;
   const enabled = specs.filter((x) => x.enabled);
   $("connection").textContent = "Gateway online";

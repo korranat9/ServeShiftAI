@@ -1614,7 +1614,7 @@ dependencies = [
 
 [[package]]
 name = "serveshiftai"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1641,7 +1641,7 @@ dependencies = [
 
 [[package]]
 name = "serveshiftai-registry"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "rusqlite",
@@ -1653,7 +1653,7 @@ dependencies = [
 
 [[package]]
 name = "serveshiftai-runtime"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "nix",

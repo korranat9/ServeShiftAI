@@ -97,6 +97,23 @@ class Gateway(unittest.TestCase):
         self.assertEqual(claim()[0], 409)
         self.assertEqual(self.call("/auth/login", "", "POST", dict(setup, action="login"))[0], 200)
 
+    def test_maintenance_requires_owner_session(self):
+        path = "/admin/maintenance"
+        def action(token, kind):
+            return self.call(path, token, "POST", dict(action=kind))
+        self.assertEqual(action(ADMIN, "logs")[0], 403)
+        self.assertEqual(action(API, "logs")[0], 401)
+        owner = self.call("/admin/setup", ADMIN, "POST",
+                          dict(name="owner", password=secrets.token_hex(18)))[1]["session"]
+        self.assertEqual(action(owner, "restore")[0], 403)
+        self.assertEqual(self.chat()[0], 200)
+        code, data = action(owner, "logs")
+        self.assertEqual(code, 200)
+        self.assertFalse(data["managed"])
+        self.assertIn("/v1/chat/completions", [e["action"] for e in data["events"]])
+        self.assertNotIn("test-private-sentinel", json.dumps(data))
+        self.assertNotIn(owner, json.dumps(data))
+
     def test_live_snapshot_and_restore(self):
         self.stop()
         self.start(["--db", "registry.sqlite"])

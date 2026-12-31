@@ -13,4 +13,5 @@ case "$SERVESHIFTAI_BIN" in
 esac
 python3 tests/gateway.py
 python3 tests/test_library.py
+python3 tests/test_maintenance.py
 python3 scripts/audit_deps.py

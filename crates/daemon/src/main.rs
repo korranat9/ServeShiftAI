@@ -4,6 +4,7 @@ mod cli;
 mod comfy;
 mod custom;
 mod login;
+mod maintenance;
 mod manage;
 mod operations;
 mod packages;

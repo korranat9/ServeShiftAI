@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
+
+- Add an installation wizard, searchable settings and a private owner console for snapshots, recovery, update checks and gateway event search.
+- Publish native archives for Linux x86-64 and macOS Apple Silicon with a [setup guide](docs/installation.md) and a captioned tour.
 
 ### Fixed
 

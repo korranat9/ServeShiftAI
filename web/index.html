@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/charts.js"></script>
     <script defer src="/app.js"></script>
+    <script defer src="/maintenance.js"></script>
     <script defer src="/operations.js"></script>
     <script defer src="/explorer.js"></script>
     <script defer src="/video.js"></script>
@@ -238,6 +239,18 @@
           <div id="tickets"></div>
         </section>
         <section id="settings" hidden>
+          <div class="settingsTools">
+            <input id="settingFilter" type="search" aria-label="Search settings" placeholder="Search settings…" />
+            <span id="settingsCount"></span>
+          </div>
+          <div class="panel" id="systemPanel" hidden>
+            <div class="panelbar"><h2>System</h2><span>Owner access</span></div>
+            <div class="systemGrid">
+              <button id="openBackups"><strong>Backups</strong><small>Create or restore a snapshot</small></button>
+              <button id="openLogs"><strong>System logs</strong><small>Search recent gateway events</small></button>
+              <button id="openUpdates"><strong>Updates</strong><small>Check for a stable release</small></button>
+            </div>
+          </div>
           <div class="panel">
             <div class="preference" id="upgradePref" hidden>
               <div>
@@ -307,7 +320,7 @@
           </div>
         </section>
         <footer class="foot">
-          ServeShiftAI · v0.1.0 <span id="updated"></span>
+          ServeShiftAI · v1.0.0 <span id="updated"></span>
         </footer>
       </section>
     </main>
@@ -1048,6 +1061,15 @@
           placeholder="Search by model, service or protocol" hidden />
         <p id="libraryEmpty" hidden>No matching packages.</p>
         <div id="manageRows"></div>
+      </div>
+    </dialog>
+    <dialog id="maintenance" aria-labelledby="sysHeading">
+      <div class="panelbar"><h2 id="sysHeading"></h2><button id="sysClose">Close</button></div>
+      <div class="formbody">
+        <p id="sysInfo"></p>
+        <div id="sysTools"></div>
+        <p role="status" id="sysStatus"></p>
+        <div id="sysRows"></div>
       </div>
     </dialog>
     <dialog id="operations" aria-labelledby="opsTitle">

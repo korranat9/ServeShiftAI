@@ -1754,3 +1754,40 @@ input[type="range"] {
 #rulesForm button {
   margin: 0 0 8px;
 }
+
+.settingsTools, #sysTools, #sysRows section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.settingsTools { margin: 0 0 18px; color: var(--muted); }
+.settingsTools input { max-width: 390px; }
+.systemGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(235px,100%),1fr));
+  gap: 12px;
+  padding: 18px;
+}
+.systemGrid button {
+  text-align: left;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--footer);
+  white-space: normal;
+}
+.systemGrid button:hover { border-color: var(--green); background: var(--hover); }
+.systemGrid small, #sysRows small {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+  color: var(--muted);
+}
+#settings .filtered, #systemPanel:not(:has(button:not(.filtered))) { display: none; }
+#settings .preference { padding: 17px 22px; }
+#settings .preference p { font-size: 14px; }
+#maintenance p { color: var(--muted); margin: 8px 0 16px; font-size: 14px; }
+#sysRows section { padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#sysRows strong { font-variant-numeric: tabular-nums; }
+.sysOk { color: var(--green); }
+.sysFail { color: var(--danger); }

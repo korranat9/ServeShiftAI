@@ -52,6 +52,11 @@ entries = [
     (root / "examples/demo.json", f"{prefix}/examples/demo.json", 0o644),
     (root / "examples/detection.yaml", f"{prefix}/examples/detection.yaml", 0o644),
 ]
+for name in ["scripts/install.py", "scripts/maintenance.py", "scripts/snapshot.py",
+             "scripts/activate_release.sh", "packaging/serveshiftai-persistent.service",
+             "packaging/serveshiftai-backup.service", "packaging/serveshiftai-backup.timer",
+             "docs/installation.md"]:
+    entries.append((root / name, f"{prefix}/{name}", 0o755 if name.startswith("scripts/") else 0o644))
 entries.sort(key=lambda item: item[1])
 
 with archive.open("wb") as raw:

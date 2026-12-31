@@ -1,10 +1,12 @@
 # ServeShiftAI
 
+[Install v1.0](docs/installation.md) · [Downloads](https://github.com/korranat9/ServeShiftAI/releases/tag/v1.0.0) · [Watch the 35-second tour](https://github.com/korranat9/ServeShiftAI/releases/download/v1.0.0/ServeShiftAI-1.0-tour.mp4)
+
 **One local endpoint for AI services that do not all fit in memory at once.**
 
 ServeShiftAI is a self-hosted Rust gateway for workstations and home servers. A client asks for a model by name. The gateway finds its service, waits for capacity, starts the service when needed and forwards the request when the backend is ready. Requests sharing a cold service share one startup.
 
-> v0.1.0 release candidate. Simulation is the default. Opt-in live admission uses CPU, RAM and per-GPU measurements. Reservations cannot enforce hardware isolation.
+> v1.0.0. Simulation is the default. Opt-in live admission uses CPU, RAM and per-GPU measurements. Reservations cannot enforce hardware isolation.
 
 Use **Services → Install** for [approved model packages](docs/adr/0009-access-and-installation.md). Set up [personal accounts, service permissions, passkeys and 2FA](docs/adr/0010-account-isolation.md) under **Settings**.
 

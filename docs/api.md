@@ -282,3 +282,7 @@ All routes require console authorization.
 A blocked submission returns HTTP 429 with `error.code` set to
 `daily_quota_exceeded` or `rate_limit_exceeded`. A policy storage failure
 returns HTTP 503 before scheduling.
+
+The [owner maintenance API](adr/0014-maintenance.md) covers the managed
+installation, update and recovery controls. A named owner can also read
+the gateway event log on a foreground installation.

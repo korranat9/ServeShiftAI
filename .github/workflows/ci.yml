@@ -32,5 +32,7 @@ jobs:
         run: python3 tests/gateway.py
       - name: Check model library tools
         run: python3 tests/test_library.py
+      - name: Test recovery and release verification
+        run: python3 tests/test_maintenance.py
       - name: Audit dependencies and licenses
         run: python3 scripts/audit_deps.py
