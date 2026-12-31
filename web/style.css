@@ -1262,3 +1262,359 @@ input[type="range"] {
 #management [hidden] {
   display: none;
 }
+
+/* Console navigation and overview */
+:root {
+  background: #f5f7fa;
+  --ink: #182434;
+  --muted: #586777;
+  --line: #dde4ea;
+  --footer: #f8fafc;
+  --green: #086d60;
+  --light: #def5ed;
+}
+:root[data-theme="dark"] {
+  background: #0c121b;
+  --surface: #131d29;
+  --ink: #edf4fc;
+  --muted: #a0b1c6;
+  --line: #263649;
+  --footer: #111a25;
+  --green: #67debc;
+  --light: #143934;
+  --hover: #1c2c3b;
+  --neutral: #233346;
+  --input: #384a60;
+}
+.shell {
+  width: min(1180px, 93%);
+}
+.bar {
+  height: 66px;
+}
+.heading {
+  margin: 28px 0 22px;
+}
+.heading h1 {
+  font-size: 30px;
+}
+.jump {
+  font-size: 14px;
+  text-decoration: none;
+  color: var(--green);
+  font-weight: 600;
+}
+.jump:hover {
+  text-decoration: underline;
+}
+.metrics {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+  gap: 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.metrics .card {
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+  padding: 18px 24px;
+  font-size: 14px;
+}
+.metrics .card + .card {
+  border-left: 1px solid var(--line);
+}
+.metrics .number {
+  margin: 3px 0;
+  font-size: 30px;
+}
+.metrics .capacity,
+[data-theme="dark"] .metrics .capacity {
+  background: #123b3d;
+  color: #c7eee5;
+}
+.metrics #slots {
+  margin: 14px 0 6px;
+}
+.metrics #slots i {
+  height: 5px;
+}
+.metrics #slots .used {
+  background: #5ee3ba;
+}
+.panel {
+  margin-top: 18px;
+  border-radius: 14px;
+}
+.panelbar {
+  padding: 15px 22px;
+}
+#meters {
+  gap: 0;
+  padding: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+}
+#meters .gaugeCard {
+  border: 0;
+  background: none;
+  border-radius: 0;
+  padding: 20px 22px 13px;
+  gap: 10px;
+}
+#meters .gaugeCard + .gaugeCard {
+  border-left: 1px solid var(--line);
+}
+#meters .gaugeCard .capline {
+  font-size: 15px;
+}
+#meters .gaugeCard .capline b {
+  font-weight: 600;
+  color: var(--green);
+}
+#meters progress {
+  height: 3px;
+}
+#meters .sparkline {
+  height: 42px;
+  grid-row: 3;
+}
+#meters .gpuVisual {
+  min-height: 66px;
+}
+#meters .gpuStats small {
+  font-size: 12px;
+}
+#meters .sensorPill {
+  padding: 0;
+  background: none;
+  font-size: 11px;
+}
+.assignment:empty {
+  display: none;
+}
+.breakdown summary,
+.workersBox summary {
+  padding: 14px 22px;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 550;
+}
+.breakdown summary {
+  border-top: 1px solid var(--line);
+}
+.workersBox {
+  margin-top: 15px;
+}
+.workersBox summary {
+  padding-left: 0;
+}
+.overviewPair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+.liveRow,
+.preference {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 22px;
+  overflow-wrap: anywhere;
+}
+.liveRow + .liveRow,
+.preference + .preference {
+  border-top: 1px solid var(--line);
+}
+.liveRow small {
+  display: block;
+}
+.preference {
+  padding: 24px;
+  flex-wrap: wrap;
+}
+.preference p {
+  color: var(--muted);
+  margin-top: 4px;
+}
+#history.quiet:after {
+  display: block;
+  content: "No state changes since sign-in";
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+  padding: 32px 10px;
+}
+.rowMore summary {
+  padding: 7px 10px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+  font-weight: 550;
+  font-size: 13px;
+}
+.rowMore summary:after {
+  content: " ⌄";
+}
+.rowMore[open] summary:after {
+  content: " ⌃";
+}
+.rowMore summary:hover {
+  color: var(--green);
+  background: var(--hover);
+  border-radius: 8px;
+}
+.extraActions {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.rowMore[open] {
+  flex-basis: 100%;
+}
+#rows .item .actions {
+  max-width: 300px;
+  justify-content: flex-end;
+}
+#rows .item {
+  grid-template-columns: minmax(210px, 2fr) 1fr 0.7fr 0.7fr minmax(215px, 1.5fr);
+}
+#rows .metaChip {
+  border: none;
+  padding: 0;
+  background: none;
+}
+#rows .metaChip + .metaChip:before {
+  content: "·  ";
+}
+@media (max-width: 1050px) {
+  #meters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #rows .item {
+    grid-template-columns: 1.6fr 1fr 1fr 1fr;
+  }
+  #rows .item .actions {
+    max-width: none;
+    grid-column: 1/-1;
+    justify-content: flex-start;
+  }
+  .metrics .card {
+    padding: 16px;
+  }
+  .bar {
+    gap: 22px;
+  }
+  nav {
+    gap: 16px;
+  }
+}
+@media (max-width: 800px) {
+  .bar {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 12px 0 0;
+  }
+  nav {
+    order: 3;
+    width: 100%;
+    height: 44px;
+    justify-content: space-around;
+    gap: 6px;
+    font-size: 14px;
+  }
+  .overviewPair {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metrics .card:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+  .metrics .card {
+    padding: 14px;
+    font-size: 13px;
+  }
+  .metrics .number {
+    font-size: 26px;
+  }
+  .metrics small {
+    font-size: 11px;
+  }
+  .heading {
+    margin: 20px 0 16px;
+  }
+  .heading h1 {
+    font-size: 26px;
+  }
+  #rows .item {
+    grid-template-columns: 1fr 1fr;
+  }
+  #rows .item > div:first-child {
+    grid-column: 1/-1;
+  }
+  #rows .item > div:nth-child(4) {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  #meters .gaugeCard {
+    padding: 14px 12px;
+    gap: 6px;
+  }
+  #meters .gaugeCard .capline {
+    font-size: 13px;
+  }
+  #meters .ringWrap {
+    display: none;
+  }
+  #meters .gpuVisual {
+    display: block;
+  }
+  #meters .gpuStats strong {
+    font-size: 12px;
+  }
+  #meters .gaugeCard:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+  #meters .sensorPills {
+    gap: 5px;
+  }
+  #meters .sparkline {
+    height: 34px;
+  }
+  #meters .gaugeCard .gpuStats small {
+    font-size: 11px;
+  }
+  .panelbar {
+    padding: 14px;
+  }
+  #lock {
+    font-size: 12px;
+  }
+  .brand {
+    font-size: 17px;
+  }
+}
+
+@media (max-width: 560px) {
+  #services .panelbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  #services .panelMeta {
+    width: 100%;
+    justify-content: space-between;
+  }
+  #serviceFilter {
+    width: min(185px, 65%);
+  }
+  #revision {
+    white-space: nowrap;
+  }
+}

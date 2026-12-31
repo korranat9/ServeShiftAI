@@ -42,7 +42,7 @@ No launch permission is granted by downloading weights.
 ## Operator walkthrough
 
 Prepare a CUDA Python environment with the dependencies in the
-[media guide](../video.md). Set up live GPU admission in Resources. From the
+[media guide](../video.md). Set up live GPU admission in **Settings → Resources**. From the
 repository root, generate profiles and a manifest in a new private directory.
 
 ```sh
@@ -61,14 +61,14 @@ serveshiftai --profiles "$HOME/ssa-library/profiles.json" \
   --packages "$HOME/ssa-library/packages.json"
 ```
 
-Choose **Install**, then **Install** beside a package. Open **Services** to
+Choose **Services → Install**, then **Install** beside a package. Open **Services** to
 start it or run an API example. Registration uses the existing scheduler.
 Service removal retains downloaded files. To add a package, supply a standard
 service object and a files array. Each file declares an absolute target, a
 local absolute source or HTTPS URL, bytes and lowercase sha256. An empty array
 registers a service whose dependencies are already installed.
 
-Open **Users & keys** as owner. Create a user, choose the role, then issue a
+Open **Settings → Users & keys** as owner. Create a user, choose the role, then issue a
 key and save it immediately. Console keys go in the sign-in form. API keys go
 in the API explorer or the Authorization bearer header. For rotation, issue
 and verify a replacement before revoking the old key by ID.

@@ -118,11 +118,16 @@ async function request(path, method = "GET", payload) {
   return res.status === 202 ? null : res.json();
 }
 function navigate() {
-  const page = ["services", "queue"].includes(location.hash.slice(1))
+  const page = ["services", "queue", "settings"].includes(
+    location.hash.slice(1),
+  )
     ? location.hash.slice(1)
     : "overview";
-  for (const section of ["overview", "services", "queue", "activity"])
-    $(section).hidden = page !== "overview" && page !== section;
+  for (const section of ["overview", "services", "queue", "settings"])
+    $(section).hidden = page !== section;
+  $("serviceCommands").hidden = page !== "services";
+  $("seeServices").hidden = page !== "overview";
+  window.scrollTo(0, 0);
   $("title").textContent = page[0].toUpperCase() + page.slice(1);
   document.querySelectorAll("nav a").forEach((a) => {
     if (a.hash === "#" + page) a.setAttribute("aria-current", "page");
@@ -131,6 +136,7 @@ function navigate() {
 }
 window.addEventListener("hashchange", navigate);
 
+const expanded = new Set();
 let previous;
 const friendly = {
   slots: "All service slots are in use",
@@ -154,6 +160,10 @@ function logActivity(s) {
   for (const x of s.services) {
     const spec = s.catalog.services.find((row) => row.id === x.id);
     const summary = x.error || (!spec.enabled ? "Disabled" : x.state);
+    if (!observations.has(x.id) && x.state === "cold" && !x.error) {
+      observations.set(x.id, summary);
+      continue;
+    }
     if (observations.get(x.id) !== summary) {
       const row = node("div", "", "event");
       row.append(
@@ -167,11 +177,8 @@ function logActivity(s) {
   }
   for (const id of observations.keys())
     if (!s.services.some((x) => x.id === id)) observations.delete(id);
-  while ($("history").children.length > 8) $("history").lastChild.remove();
-  $("activity").hidden =
-    location.hash === "#services" ||
-    location.hash === "#queue" ||
-    !$("history").children.length;
+  while ($("history").children.length > 4) $("history").lastChild.remove();
+  $("history").classList.toggle("quiet", !$("history").children.length);
 }
 function deviceLabel(id) {
   const i = snapshot.host?.gpus?.findIndex((g) => g.id === id);
@@ -193,7 +200,8 @@ function protocolBadge(spec) {
 
 function render(s) {
   const canEdit = ["owner", "admin"].includes(s.role);
-  $("accounts").hidden = s.role !== "owner";
+  $("accessPref").hidden = s.role !== "owner";
+  $("resourcePref").hidden = !canEdit;
   for (const id of ["packages", "resources", "add", "newWorker", "importBtn"])
     $(id).hidden = !canEdit;
 
@@ -207,6 +215,7 @@ function render(s) {
   if (nonIdleCount < 3) $("serviceFilter").value = "";
   const filter = ($("serviceFilter").value || "").trim().toLowerCase();
   const key = JSON.stringify([
+    s.role,
     s.catalog,
     s.services,
     s.capacity,
@@ -233,6 +242,26 @@ function render(s) {
       s.services.reduce((n, x) => n + x.starts, 0) + " starts across services";
     $("revision").textContent = "Revision " + s.catalog.revision;
     $("serviceFilter").hidden = nonIdleCount < 3;
+    const live = s.services.filter(
+      (x) => x.state !== "cold" || x.active || x.error,
+    );
+    $("runningNow").replaceChildren(
+      ...live.map((x) => {
+        const line = node("div", "", "liveRow");
+        line.append(
+          pair(
+            specs.find((spec) => spec.id === x.id).name,
+            x.error
+              ? reason(x.error)
+              : x.devices.map(deviceLabel).join(", ") || "CPU",
+          ),
+          node("span", x.state, "tag " + x.state),
+        );
+        return line;
+      }),
+    );
+    if (!live.length)
+      $("runningNow").append(node("div", "No active workloads", "empty"));
     const idleRows = [];
     const rows = specs
       .map((spec) => {
@@ -346,6 +375,37 @@ function render(s) {
         }
         if (s.role === "viewer") actions.replaceChildren();
         if (canEdit) actions.append(button("Edit", () => openForm(spec)));
+        if (!spec.idle && actions.children.length > 3) {
+          const more = node("details", "", "rowMore");
+          const label = node("summary", "More");
+          const extra = node("div", "", "extraActions");
+          for (const b of [...actions.children]) {
+            if (
+              ![
+                "API",
+                "Chat",
+                "Studio",
+                "Video",
+                state.pinned ? "Stop" : "Start",
+                !spec.enabled ? "Auto" : "Resume",
+              ].includes(b.textContent)
+            )
+              extra.append(b);
+          }
+          more.append(label, extra);
+          more.open = expanded.has(spec.id);
+          more.ontoggle = () => {
+            if (more.isConnected) {
+              if (more.open) expanded.add(spec.id);
+              else expanded.delete(spec.id);
+            }
+          };
+          extra.onclick = () => {
+            more.open = false;
+            expanded.delete(spec.id);
+          };
+          actions.append(more);
+        }
         const r = spec.resources;
         const info = node("div", "");
         const titleRow = node("div", "", "serviceHead");
@@ -1195,7 +1255,7 @@ function monitor({ host: h, free: f }) {
     visual.append(ringGauge(vramPct, Math.round(vramPct) + "%", "VRAM"));
     const stats = node("div", "", "gpuStats");
     stats.append(
-      node("small", g.name + " · " + shortId(g.id)),
+      node("small", g.name.replace(/^NVIDIA (GeForce )?/, "")),
       node("strong", gib(usedMb) + " / " + gib(g.total_mib)),
     );
     const pills = node("div", "", "sensorPills");
@@ -1206,6 +1266,7 @@ function monitor({ host: h, free: f }) {
     );
     stats.append(pills);
     visual.append(stats);
+    card.title = g.id;
     const owners = snapshot.services
       .filter((x) => x.devices.includes(g.id))
       .map((x) => snapshot.catalog.services.find((y) => y.id === x.id).name);
@@ -1221,7 +1282,11 @@ function monitor({ host: h, free: f }) {
       bar,
       visual,
       sparkline(hist.util, hist.vram, "GPU " + i + " utilization and VRAM"),
-      node("div", status, "assignment" + (owners.length ? " assigned" : "")),
+      node(
+        "div",
+        status === "No reservations" ? "" : status,
+        "assignment" + (owners.length ? " assigned" : ""),
+      ),
     );
     cards.push(card);
   }

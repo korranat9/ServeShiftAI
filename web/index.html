@@ -25,7 +25,7 @@
         </div>
         <nav hidden id="navigation">
           <a href="#overview">Overview</a><a href="#services">Services</a
-          ><a href="#queue">Queue</a>
+          ><a href="#queue">Queue</a><a href="#settings">Settings</a>
         </nav>
         <div class="appearance">
           <select id="theme" aria-label="Color theme" title="Color theme">
@@ -39,7 +39,7 @@
     </header>
     <main class="shell">
       <section id="login">
-        <div class="eyebrow">Local administrator</div>
+        <div class="eyebrow">Local console</div>
         <h1>Connect to your gateway</h1>
         <p>
           Enter a console key or the admin token for this daemon. It stays in
@@ -64,17 +64,13 @@
             <div class="eyebrow" id="connection">Connecting</div>
             <h1 id="title">Overview</h1>
           </div>
-          <div class="actions">
+          <div class="actions" id="serviceCommands" hidden>
             <button id="packages">Install</button
-            ><button id="accounts">Users &amp; keys</button>
-            <button id="resources">Resources</button
-            ><button id="importBtn">Import</button
-            ><input id="importFile" type="file" accept=".json" hidden /><button
-              id="export"
-            >
-              Export registry</button
             ><button class="primary" id="add">＋ Add service</button>
           </div>
+          <a class="jump" id="seeServices" href="#services"
+            >Manage services <span aria-hidden="true">→</span></a
+          >
         </div>
         <div id="notice" role="status" hidden></div>
         <div id="overview">
@@ -108,9 +104,28 @@
               <span id="sample"></span>
             </div>
             <div id="meters"></div>
-            <div id="allocations"></div>
-            <footer id="free"></footer>
+            <details class="breakdown">
+              <summary>GPU allocation &amp; capacity</summary>
+              <div id="allocations"></div>
+              <footer id="free"></footer>
+            </details>
           </section>
+          <div class="overviewPair">
+            <section class="panel">
+              <div class="panelbar">
+                <h2>Running now</h2>
+                <a class="jump" href="#queue">View queue →</a>
+              </div>
+              <div id="runningNow"></div>
+            </section>
+            <section class="panel" id="activity">
+              <div class="panelbar">
+                <h2>Recent activity</h2>
+                <span>Since sign-in</span>
+              </div>
+              <div id="history"></div>
+            </section>
+          </div>
         </div>
         <div id="services">
           <section class="panel">
@@ -134,17 +149,20 @@
               running.
             </footer>
           </section>
-          <section class="panel" id="workers">
-            <div class="panelbar">
-              <h2>Idle workloads</h2>
-              <button id="newWorker">＋ Add worker</button>
-            </div>
-            <div id="jobs"></div>
-            <footer>
-              Resuming enables automatic starts after the idle delay. Only
-              interruptible workers yield to incoming requests.
-            </footer>
-          </section>
+          <details class="workersBox">
+            <summary>Idle workloads</summary>
+            <section class="panel" id="workers">
+              <div class="panelbar">
+                <h2>Idle workloads</h2>
+                <button id="newWorker">＋ Add worker</button>
+              </div>
+              <div id="jobs"></div>
+              <footer>
+                Resuming enables automatic starts after the idle delay. Only
+                interruptible workers yield to incoming requests.
+              </footer>
+            </section>
+          </details>
         </div>
         <section class="panel" id="queue">
           <div class="panelbar">
@@ -153,12 +171,38 @@
           </div>
           <div id="tickets"></div>
         </section>
-        <section class="panel" id="activity">
-          <div class="panelbar">
-            <h2>Recent activity</h2>
-            <span>Since sign-in</span>
+        <section id="settings" hidden>
+          <div class="panel">
+            <div class="preference" id="accessPref">
+              <div>
+                <h2>Users &amp; keys</h2>
+                <p>Manage roles and revoke individual credentials.</p>
+              </div>
+              <button id="accounts">Users &amp; keys</button>
+            </div>
+            <div class="preference" id="resourcePref">
+              <div>
+                <h2>Resource limits</h2>
+                <p>Configure CPU, RAM and GPU capacity.</p>
+              </div>
+              <button id="resources">Resources</button>
+            </div>
+            <div class="preference">
+              <div>
+                <h2>Service registry</h2>
+                <p>Back up service definitions and scheduling rules.</p>
+              </div>
+              <div class="actions">
+                <button id="importBtn">Import</button
+                ><input
+                  id="importFile"
+                  type="file"
+                  accept=".json"
+                  hidden
+                /><button id="export">Export registry</button>
+              </div>
+            </div>
           </div>
-          <div id="history"></div>
         </section>
         <footer class="foot">
           ServeShiftAI · v0.1.0 <span id="updated"></span>

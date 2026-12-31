@@ -48,7 +48,22 @@ const { chromium } = require("playwright-core"),
     await page.waitForSelector("html[data-theme=light]");
     await page.fill("#secret", process.env.TEST_ADMIN);
     await page.click("#access button");
-    await page.waitForSelector("#rows .item");
+    const go = async (tab) => {
+      await page.click('nav a[href="#' + tab + '"]');
+      await page.waitForSelector("#" + tab);
+    };
+    await page.waitForSelector("#meters progress");
+    assert(await page.isHidden("#services"));
+    await page.setViewportSize({ width: 390, height: 820 });
+    for (const tab of ["overview", "queue", "settings"]) {
+      await go(tab);
+      assert(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+    }
+    await page.setViewportSize({ width: 1280, height: 840 });
 
     await page.click("#accounts");
     await page.fill("#personName", "tester");
@@ -58,10 +73,11 @@ const { chromium } = require("playwright-core"),
     assert((await page.inputValue("#issuedSecret")).startsWith("ssa_"));
     await page.click("#manageClose");
     assert(!(await page.inputValue("#issuedSecret")));
+    await go("services");
     await page.click("#packages");
     await page.getByText(/No packages configured/).waitFor();
     await page.click("#manageClose");
-    await page.waitForSelector("#meters progress");
+    await go("overview");
     await page.waitForSelector("#meters .sparkline");
     const allocation = await page.evaluate(
       () =>
@@ -79,6 +95,7 @@ const { chromium } = require("playwright-core"),
     assert.match(allocation, /12.0 GiB free/);
     assert.match(allocation, /8.0 GiB reserved/);
     assert.match(allocation, /0.0 GiB schedulable/);
+    await go("settings");
     await page.click("#resources");
     await page.click("#detect");
     assert(await page.isChecked("#live"));
@@ -86,6 +103,7 @@ const { chromium } = require("playwright-core"),
     await page.click("#resources");
     await page.click("#budgetForm button.primary");
     await page.waitForSelector("#limits", { state: "hidden" });
+    await go("services");
     await page.click("#add");
     // Verify auto-slug from Display name and quick-pick memory chips.
     await page.fill("[name=name]", "Object detection");
@@ -109,21 +127,24 @@ const { chromium } = require("playwright-core"),
     await page.fill("#cpu", "2");
     await page.click("#save");
     await page.waitForSelector("#rows .item:nth-child(2)");
-    const action = (index, name) =>
-      page
-        .locator("#rows .item")
-        .nth(index)
-        .getByRole("button", { name, exact: true })
-        .click();
+    const action = async (index, name) => {
+      const row = page.locator("#rows .item").nth(index);
+      const b = row.getByRole("button", { name, exact: true });
+      if (!(await b.isVisible())) await row.locator(".rowMore summary").click();
+      await b.click();
+    };
     await action(0, "Start");
     await action(1, "Start");
     await page.waitForFunction(
       () => document.querySelectorAll("#rows .tag.ready").length === 2,
     );
     if (process.env.DOC_SCREENSHOTS === "1") {
+      await go("overview");
       // Allow a few synthetic telemetry polls so SVG sparklines display a realistic curve.
       await page.waitForTimeout(3200);
-      await page.waitForSelector("#allocations .allocBar");
+      await page.waitForSelector("#allocations .allocBar", {
+        state: "attached",
+      });
       await page.screenshot({
         path: "docs/images/dashboard.png",
         fullPage: true,
@@ -138,6 +159,7 @@ const { chromium } = require("playwright-core"),
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), [
       "serveshiftai.theme",
     ]);
+    await go("services");
     await action(0, "API");
     assert.equal(
       await page.textContent("#endpoint"),
@@ -287,6 +309,7 @@ const { chromium } = require("playwright-core"),
     await page.waitForFunction(
       () => document.querySelectorAll("#rows .item").length === 1,
     );
+    await page.click(".workersBox summary");
     await page.click("#newWorker");
     await page.fill('[name="id"]', "grid");
     await page.fill('[name="name"]', "Idle grid");
