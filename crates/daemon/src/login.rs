@@ -82,7 +82,12 @@ pub struct Login {
     wa: Arc<Webauthn>,
     workers: Arc<tokio::sync::Semaphore>,
     attempts: Arc<Mutex<VecDeque<Instant>>>,
+    handoff: Arc<Mutex<Option<Handoff>>>,
     pending: Arc<Mutex<VecDeque<Challenge>>>,
+}
+struct Handoff {
+    digest: [u8; 32],
+    issued: Instant,
 }
 struct Challenge {
     uid: String,
@@ -108,12 +113,14 @@ impl Login {
             ),
             workers: Arc::new(tokio::sync::Semaphore::new(2)),
             attempts: Default::default(),
+            handoff: Default::default(),
             pending: Default::default(),
         }
     }
     pub fn private(&self) -> Router<App> {
         Router::new()
             .route("/admin/me", post(me))
+            .route("/admin/setup/invite", post(invite))
             .route(
                 "/admin/setup",
                 axum::routing::get(|State(l): State<Login>| async move {
@@ -337,7 +344,54 @@ async fn me(
     l.execute(v, Some((who, token))).await
 }
 
-async fn setup_status(State(l): State<Login>) -> Result<Json<Value>, Problem> {
+const HANDOFF_SECONDS: u64 = 900;
+
+async fn invite(
+    State(l): State<Login>,
+    Extension(who): Extension<Identity>,
+) -> Result<([(axum::http::HeaderName, &'static str); 1], Json<Value>), Problem> {
+    if who.scope != "legacy" || who.role != "owner" {
+        return Err(Problem(StatusCode::FORBIDDEN, "recovery_only"));
+    }
+    if l.db.has_owner().unwrap_or(true) {
+        return Err(Problem(StatusCode::CONFLICT, "setup_closed"));
+    }
+    let ticket = random();
+    *l.handoff.lock().unwrap() = Some(Handoff {
+        digest: Sha256::digest(&ticket).into(),
+        issued: Instant::now(),
+    });
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(json!({"ticket":ticket,"expires_in":HANDOFF_SECONDS})),
+    ))
+}
+
+impl Login {
+    fn invited(&self, headers: &HeaderMap) -> Result<bool, Problem> {
+        let Some(ticket) = headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Setup "))
+        else {
+            return Ok(false);
+        };
+        let digest: [u8; 32] = Sha256::digest(ticket).into();
+        let valid =
+            self.handoff.lock().unwrap().as_ref().is_some_and(|h| {
+                h.issued.elapsed().as_secs() < HANDOFF_SECONDS && h.digest == digest
+            });
+        if !valid || self.db.has_owner().unwrap_or(true) {
+            return Err(Problem(StatusCode::FORBIDDEN, "invalid_invitation"));
+        }
+        Ok(true)
+    }
+}
+
+async fn setup_status(State(l): State<Login>, headers: HeaderMap) -> Result<Json<Value>, Problem> {
+    if l.invited(&headers)? {
+        return Ok(Json(json!({"required":true})));
+    }
     let pending =
         l.db.pending()
             .map_err(|_| Problem(StatusCode::INTERNAL_SERVER_ERROR, "storage"))?;
@@ -366,7 +420,8 @@ async fn setup(
     {
         return Err(Problem(StatusCode::FORBIDDEN, "local_setup_only"));
     }
-    l.create_owner(v, false).await
+    let invited = l.invited(&headers)?;
+    l.create_owner(v, invited).await
 }
 
 async fn upgrade(
@@ -400,6 +455,7 @@ impl Login {
             self.db
                 .bootstrap(text(&v, "name"), &hash, &Sha256::digest(&session), legacy)
                 .map_err(|_| Problem(StatusCode::CONFLICT, "setup_unavailable"))?;
+            self.handoff.lock().unwrap().take();
             Ok(Json(json!({"session":session})))
         })
         .await

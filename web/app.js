@@ -1,4 +1,10 @@
 "use strict";
+let invitation = "";
+if (location.hash.startsWith("#setup=")) {
+  const ticket = location.hash.slice(7);
+  history.replaceState(null, "", location.pathname);
+  if (/^[a-f0-9]{64}$/.test(ticket)) invitation = "Setup " + ticket;
+}
 const $ = (id) => document.getElementById(id);
 const theme = $("theme");
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
@@ -134,7 +140,11 @@ function navigate() {
     else a.removeAttribute("aria-current");
   });
 }
-window.addEventListener("hashchange", navigate);
+window.addEventListener("hashchange", () => {
+  // A launcher may reuse a tab that already has the dashboard loaded.
+  if (/^#setup=[a-f0-9]{64}$/.test(location.hash)) location.reload();
+  else navigate();
+});
 
 const expanded = new Set();
 let previous;
@@ -2134,11 +2144,19 @@ $("chatForm").onsubmit = async (event) => {
     $("login").hidden = required || !!snapshot;
     $("setupBack").hidden = !upgrading;
   };
-  fetch("/auth/setup", { cache: "no-store", redirect: "error" })
+  fetch("/auth/setup", {
+    cache: "no-store",
+    redirect: "error",
+    headers: invitation ? { Authorization: invitation } : {},
+  })
     .then((r) => r.json())
-    .then((data) => show(data.required))
+    .then((data) => {
+      if (!data.required) invitation = "";
+      show(data.required);
+    })
     .catch(() => show(false));
   $("upgrade").onclick = () => {
+    invitation = "";
     upgrading = true;
     generation++;
     clearTimeout(timer);
@@ -2173,11 +2191,16 @@ $("chatForm").onsubmit = async (event) => {
         redirect: "error",
         headers: {
           "Content-Type": "application/json",
+          ...(invitation ? { Authorization: invitation } : {}),
           ...(upgrading ? { Authorization: "Bearer " + token } : {}),
         },
         body: JSON.stringify({ name, password }),
       });
       if (!res.ok) {
+        if (invitation && res.status === 403) {
+          error.textContent = "Setup access expired. Reopen the dashboard from your launcher.";
+          return;
+        }
         error.textContent =
           res.status === 409
             ? "This username is taken or setup has finished. Refresh to sign in."
@@ -2186,6 +2209,7 @@ $("chatForm").onsubmit = async (event) => {
               : "Could not create the account. Check your details and retry.";
         return;
       }
+      invitation = "";
       token = (await res.json()).session;
       $("setupForm").reset();
       upgrading = false;

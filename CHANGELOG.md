@@ -11,6 +11,8 @@
 
 ### Added
 
+- Let a recovery owner open a private, time-limited setup form for an existing installation.
+
 - First-run setup creates a protected admin without environment tokens. Signed-in accounts can exercise granted services in Chat, Studio and the explorer without entering an API key.
 
 - Private per-account render history, media and events, per-service grants, personal API key management and console sign-in via password or passkey with optional TOTP. New non-admin accounts require explicit service grants.

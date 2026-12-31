@@ -97,6 +97,35 @@ class Gateway(unittest.TestCase):
         self.assertEqual(claim()[0], 409)
         self.assertEqual(self.call("/auth/login", "", "POST", dict(setup, action="login"))[0], 200)
 
+    def test_setup_invitation(self):
+        path = "/admin/setup/invite"
+        def invite():
+            code, data = self.call(path, ADMIN, "POST")
+            self.assertEqual(code, 200)
+            self.assertEqual(data["expires_in"], 900)
+            return {"Authorization": "Setup " + data["ticket"],
+                    "Origin": f"http://127.0.0.1:{self.port}"}
+
+        self.assertEqual(self.call(path, API, "POST")[0], 401)
+        old = invite()
+        current = invite()
+        self.assertEqual(self.call("/auth/setup", extra=old)[0], 403)
+        self.assertFalse(self.call("/auth/setup")[1]["required"])
+        self.assertTrue(self.call("/auth/setup", extra=current)[1]["required"])
+        self.assertEqual(self.call("/admin/status", extra=current)[0], 401)
+        body = dict(name="newowner", password=secrets.token_hex(18))
+        def claim(headers):
+            return self.call("/auth/setup", "", "POST", body, headers)[0]
+        self.assertEqual(claim(dict(current, Origin="https://example.com")), 403)
+        self.assertEqual(claim(old), 403)
+        self.stop()
+        self.start()
+        self.assertEqual(claim(current), 403)
+        current = invite()
+        self.assertEqual(claim(current), 200)
+        self.assertEqual(claim(current), 403)
+        self.assertEqual(self.call(path, ADMIN, "POST")[0], 409)
+
     def test_upgrade_is_owner_only(self):
         self.assertFalse(self.call("/auth/setup")[1]["required"])
         self.fresh("serveshiftai.sqlite")

@@ -457,7 +457,18 @@ const { chromium } = require("playwright-core"),
     await page.waitForSelector("#setup");
     await page.click("#setupBack");
     await page.waitForSelector("#console");
-    await page.click("#upgrade");
+    const base = "http://127.0.0.1:" + process.env.TEST_PORT + "/";
+    const response = await page.request.post(base + "admin/setup/invite", {
+      headers: { Authorization: "Bearer " + process.env.TEST_ADMIN },
+    });
+    assert(response.ok());
+    const { ticket } = await response.json();
+    await page.evaluate((value) => { location.hash = "setup=" + value; }, ticket);
+    await page.waitForSelector("#setup");
+    assert.equal(page.url(), base);
+    assert(await page.isHidden("#setupBack"));
+    assert(await page.isHidden("#login"));
+    assert.equal(await page.inputValue("#setupName"), "");
     const ownerPassword = require("node:crypto")
       .randomBytes(18)
       .toString("hex");

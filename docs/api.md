@@ -236,3 +236,17 @@ setup returns 409. A legacy recovery owner can check `GET /admin/setup`
 and provision an account with `POST /admin/setup`. Signed-in clients use
 `Authorization: Session <session>` for dashboard inference requests.
 See [ADR 0011](adr/0011-first-run.md).
+
+### Private setup invitation
+
+Before a named owner exists, the legacy recovery owner can call
+`POST /admin/setup/invite`. The response contains `ticket` and `expires_in`
+(900 seconds). Open the dashboard at `/#setup=<ticket>` on the trusted
+loopback origin. The dashboard clears the fragment immediately and sends
+`Authorization: Setup <ticket>` only to `GET` and `POST /auth/setup`.
+The regular local Host and Origin checks apply to submission.
+
+Treat this link as an owner credential. Keep it out of logs, shared browser
+profiles and messages. Only the latest invitation works. Restarting the
+gateway or creating the first owner invalidates it. Anonymous visitors
+continue to see the sign-in screen on an existing installation.

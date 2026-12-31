@@ -76,7 +76,10 @@ pub async fn authenticate(
     if console {
         let allowed = match who.role.as_str() {
             "owner" => true,
-            "admin" => !matches!(path, "/admin/accounts" | "/admin/setup"),
+            "admin" => !matches!(
+                path,
+                "/admin/accounts" | "/admin/setup" | "/admin/setup/invite"
+            ),
             _ if path == "/admin/me" => who.scope == "session",
             "operator" if req.method() == Method::POST => path.starts_with("/admin/services/"),
             "operator" | "client" | "viewer" => {

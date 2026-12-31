@@ -28,10 +28,12 @@ starting and restrict access to the listener.
 
 ## Existing installations and recovery
 
-An upgraded registry with no named owner can be claimed only after signing
-in with the configured administrator credential under **Owner or legacy
-console access**. Select **Settings → Create admin** and choose an unused
-username. Existing accounts, grants and render partitions are retained.
+An upgraded registry with no named owner requires authorization from the
+existing recovery owner. Sign in under **Owner or legacy console access**
+and select **Settings → Create admin**, or use a trusted launcher with a
+[private setup invitation](../api.md#private-setup-invitation). The invitation
+expires after 15 minutes and stays in tab memory only. Reopen the launcher
+after a refresh or timeout. Choose an unused username. Existing accounts, grants and render partitions are retained.
 A named account starts with its own private archive. Never give users
 the shared inference credential to access old renders.
 
