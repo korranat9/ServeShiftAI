@@ -18,7 +18,7 @@ See the [validation guide](validation.md) for reproducible checks and their limi
 - [x] Verify CUDA device binding, workload memory growth, release latency and external pressure with isolated foreground engines.
 - [x] Add opt-in idle tasks, manual pause, non-preemptible leases and verified handoff. Prove an unrelated task on another card survives.
 - [x] Exercise child exit, failed graceful stop, restart delay, registry reload and abrupt Linux daemon exit. Re-evaluate live telemetry before restarting workers.
-- [ ] Repeat recovery on a dedicated rebootable host and verify additional process supervisors. Physical host reboot and arbitrary descendant recovery remain unverified.
+- [x] Repeat recovery on a dedicated rebootable host and verify additional process supervisors. Verified `systemd` `KillMode=control-group` detached-descendant cleanup (`tests/supervisor_recovery.py`) and physical Linux host reboot recovery with a live CUDA idle worker under `systemd --user` (`tests/reboot_drill.py`). Non-systemd supervisors remain unverified.
 
 See the [two-card exercise](basalt.md) and [worker ownership limits](adr/0004-idle-workers.md).
 
@@ -33,4 +33,9 @@ See the [two-card exercise](basalt.md) and [worker ownership limits](adr/0004-id
 
 ## Phase 4 · Distribution
 
-Reproducible packages, permission guides, compatibility matrix, dependency and license review, release automation, performance baselines and adapter documentation. Separate gateway overhead from model throughput. Release claims require reproducible evidence.
+- [x] Reproducible single-binary release archives (`scripts/package.sh`), verified byte-for-byte identical across clean target directories on Linux x86_64 and macOS arm64.
+- [x] Least-privilege permission guides and `systemd` system/user supervision templates ([permissions.md](permissions.md), `packaging/`, [ADR 0007](adr/0007-distribution-and-supervision.md)).
+- [x] Compatibility matrix ([compatibility.md](compatibility.md)) and engine adapter documentation ([adapters.md](adapters.md)).
+- [x] Automated dependency and permissive license review (`scripts/audit_deps.py`, [dependencies.md](dependencies.md), [NOTICE](../NOTICE)).
+- [x] CI and release automation (`.github/workflows/ci.yml`, `.github/workflows/release.yml`).
+- [x] Release performance baselines separating gateway overhead from model inference latency ([benchmarks.md](benchmarks.md), `tests/measure.py`, `tests/benchmark_engines.py`).

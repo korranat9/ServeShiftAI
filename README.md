@@ -4,7 +4,7 @@
 
 ServeShiftAI is a self-hosted Rust gateway for workstations and home servers. A client asks for a model by name. The gateway finds its service, waits for capacity, starts the service when needed and forwards the request when the backend is ready. Requests sharing a cold service share one startup.
 
-> Phase 3 development preview. Simulation is the default. Opt-in live admission uses CPU, RAM and per-GPU measurements. Reservations cannot enforce hardware isolation.
+> v0.1.0 release candidate. Simulation is the default. Opt-in live admission uses CPU, RAM and per-GPU measurements. Reservations cannot enforce hardware isolation.
 
 ## Why this exists
 
@@ -59,9 +59,13 @@ The [multimedia walkthrough](docs/video.md) adds Wan 2.2, standalone MakHamTTS s
 
 - [Idle workloads](docs/idle.md) covers grace periods, retry policy and manual pause.
 - [Hardware example](docs/basalt.md) includes setup, test commands and measurement limits.
-
 - [Operator guide](docs/operator.md) covers Dashboard controls, CLI examples and resource planning.
 - [HTTP contract](docs/api.md) lists endpoints, permissions, fields and errors.
+- [Permissions and supervision](docs/permissions.md) covers least-privilege Linux setup and `systemd` cgroups.
+- [Engine adapters](docs/adapters.md) explains how to connect local AI servers to ServeShiftAI.
+- [Compatibility matrix](docs/compatibility.md) lists verified platforms, engines and boundaries.
+- [Performance baselines](docs/benchmarks.md) separates gateway overhead from engine inference latency.
+- [Dependencies and licenses](docs/dependencies.md) summarizes the audited `Cargo.lock` inventory.
 - [Validation guide](docs/validation.md) describes tests, fixtures and evidence limits.
 - [Product and scope](docs/product.md) explains the user experience and boundaries.
 - [Architecture](docs/architecture.md) describes ownership and lifecycle decisions.

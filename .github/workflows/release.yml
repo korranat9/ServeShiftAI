@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Audit dependencies and licenses
+        run: python3 scripts/audit_deps.py
+      - name: Build reproducible release archive
+        run: ./scripts/package.sh dist
+      - name: Verify extracted release binary
+        run: |
+          mkdir -p /tmp/verify-release
+          tar -xzf dist/serveshiftai-*.tar.gz -C /tmp/verify-release
+          BIN="$(echo /tmp/verify-release/serveshiftai-*/bin/serveshiftai)"
+          "$BIN" --version
+          SERVESHIFTAI_BIN="$BIN" python3 tests/gateway.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/serveshiftai-*.tar.gz*
+
+  publish:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Combine checksums
+        run: |
+          cd artifacts
+          cat serveshiftai-*.tar.gz.sha256 | sort > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            artifacts/serveshiftai-*.tar.gz \
+            artifacts/SHA256SUMS \
+            --generate-notes \
+            --title "ServeShiftAI ${GITHUB_REF_NAME}"

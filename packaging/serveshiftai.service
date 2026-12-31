@@ -1,0 +1,46 @@
+# Dedicated system service for ServeShiftAI on Linux.
+# Install binary to /usr/local/bin/serveshiftai (0755, owned by root:root).
+# Create system user: sudo useradd --system --home-dir /var/lib/serveshiftai --create-home --shell /usr/sbin/nologin serveshiftai
+# Store tokens in /etc/serveshiftai/tokens.env (0600, owned by serveshiftai:serveshiftai or 0640 root:serveshiftai).
+# Store reviewed profiles/workflows in /etc/serveshiftai/ (0640 root:serveshiftai, never writable by serveshiftai).
+# See docs/permissions.md before enabling.
+
+[Unit]
+Description=ServeShiftAI Local AI Gateway
+After=network.target
+
+[Service]
+Type=simple
+User=serveshiftai
+Group=serveshiftai
+# Uncomment if managed children access NVIDIA device nodes restricted by group:
+# SupplementaryGroups=video render
+WorkingDirectory=/var/lib/serveshiftai
+EnvironmentFile=/etc/serveshiftai/tokens.env
+ExecStart=/usr/local/bin/serveshiftai \
+  --db /var/lib/serveshiftai/registry.sqlite \
+  --profiles /etc/serveshiftai/profiles.json \
+  --port 8484 \
+  --slots 2 \
+  --archive-max-jobs 50 \
+  --archive-max-mib 512
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=45
+# Ensures any descendant processes spawned by managed engines are terminated with the unit.
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/serveshiftai
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

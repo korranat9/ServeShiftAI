@@ -1,0 +1,33 @@
+# Unprivileged systemd --user service for a single-user Linux workstation.
+# Copy to ~/.config/systemd/user/serveshiftai.service and create:
+#   ~/.config/serveshiftai/tokens.env (chmod 600)
+#   ~/.config/serveshiftai/profiles.json (chmod 600)
+#   ~/.local/share/serveshiftai (chmod 700)
+# Enable with: systemctl --user daemon-reload && systemctl --user enable --now serveshiftai.service
+# For boot-time start before login, enable linger with: sudo loginctl enable-linger "$USER"
+
+[Unit]
+Description=ServeShiftAI Local AI Gateway (user)
+After=default.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/serveshiftai
+EnvironmentFile=%h/.config/serveshiftai/tokens.env
+ExecStart=%h/.local/bin/serveshiftai \
+  --db %h/.local/share/serveshiftai/registry.sqlite \
+  --profiles %h/.config/serveshiftai/profiles.json \
+  --port 8484 \
+  --slots 2 \
+  --archive-max-jobs 50 \
+  --archive-max-mib 512
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=45
+# Terminates the entire cgroup, including any detached descendants of managed engines.
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

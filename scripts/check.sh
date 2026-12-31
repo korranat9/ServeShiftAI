@@ -12,3 +12,4 @@ case "$SERVESHIFTAI_BIN" in
     *) SERVESHIFTAI_BIN="$PWD/$SERVESHIFTAI_BIN" ;;
 esac
 python3 tests/gateway.py
+python3 scripts/audit_deps.py

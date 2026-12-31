@@ -4,6 +4,9 @@
 
 ### Added
 
+- Deterministic single-binary release packaging (`scripts/package.sh`), GitHub Actions CI/release workflows, `systemd` system/user units (`packaging/`), `NOTICE` and automated permissive dependency/license auditing (`scripts/audit_deps.py`).
+- Distribution documentation: permissions and supervision guide, compatibility matrix, engine adapter guide, release performance baselines separating gateway overhead from model inference and ADR 0007.
+- Linux `systemd` cgroup descendant cleanup verification (`tests/supervisor_recovery.py`), physical host reboot recovery drill (`tests/reboot_drill.py`) and real-engine overhead benchmark (`tests/benchmark_engines.py`).
 - Standalone Speech (`/v1/audio/speech`) audio streaming and Detection (`/v1/detections`) inline-image routing with SSRF guards, OpenAPI 3.0.3 export, dashboard previews and real MakHamTTS and RT-DETR examples.
 - Operator-reviewed ComfyUI workflow specifications (`--workflows`) supporting MP4, PNG, WebP and JPEG outputs, plus bounded SQLite archive retention (`--archive-max-jobs`, `--archive-max-mib`, automatic expiry/pruning and `DELETE /comfy/{service}/history/{id}`).
 - Protocol-aware Embeddings and stateless Responses routing, dashboard tests and OpenAPI examples.

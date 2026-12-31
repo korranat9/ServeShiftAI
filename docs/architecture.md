@@ -41,3 +41,4 @@ See [ADR 0001](adr/0001-foundation.md) for the initial design, [ADR 0002](adr/00
 
 [ADR 0005](adr/0005-render-leases.md) covers asynchronous render ownership and interrupted jobs.
 [ADR 0006](adr/0006-media-protocols-and-workflow-retention.md) covers standalone speech and detection protocols, operator-reviewed ComfyUI workflow specifications and bounded archive retention.
+[ADR 0007](adr/0007-distribution-and-supervision.md) covers deterministic release packaging, permissive dependency auditing and `systemd` cgroup supervision.

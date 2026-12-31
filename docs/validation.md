@@ -136,3 +136,36 @@ against the local loopback fixture.
 The [video exercise](video.md) describes opt-in hardware checks (`tests/media_suite.py`),
 timing, audio, image, detection, video verification and the limits of supported
 workflows.
+
+## Distribution, supervision and reboot checks
+
+- **Dependency and license audit**: `python3 scripts/audit_deps.py` verifies
+  `unsafe_code = "forbid"` across workspace crates and checks all 192 resolved
+  `Cargo.lock` external crates against the permissive license allowlist
+  ([dependencies.md](dependencies.md)).
+- **Reproducible packages**: `./scripts/package.sh` builds path-remapped,
+  timestamp-pinned `.tar.gz` archives verified byte-for-byte identical across
+  two clean `CARGO_TARGET_DIR` builds on both `x86_64-unknown-linux-gnu`
+  (`rustc 1.93.1`) and `aarch64-apple-darwin` (`rustc 1.101.0`), and passes
+  `tests/gateway.py` against the extracted release binary.
+- **Process supervisor containment**: On Linux, `python3 tests/supervisor_recovery.py`
+  runs ServeShiftAI inside a transient `systemd --user` unit with
+  `KillMode=control-group`, launches a managed child that spawns a detached
+  session grandchild ignoring stdin closure, and verifies `systemctl --user stop`
+  terminates both processes cleanly.
+- **Physical host reboot recovery**: On an Ubuntu Linux host with two RTX 5060
+  Ti 16 GB GPUs, `tests/reboot_drill.py` enabled the packaged release binary
+  under `systemd --user` with a live CUDA idle worker (`idle_cuda`, 901 MiB on
+  GPU 0) and archived ComfyUI fixture renders. Across a real host reboot
+  (verified via kernel `/proc/sys/kernel/random/boot_id` change), `systemd`
+  stopped the unit cleanly in 1 second on shutdown, restarted ServeShiftAI
+  automatically on the new boot with zero SQLite lock contention, preserved
+  archived media byte-for-byte, sampled fresh NVIDIA telemetry, automatically
+  resumed `idle_cuda` on GPU 0 and returned the card to idle on teardown. Note:
+  during that drill the pre-reboot slow fixture finished before the delayed
+  reboot (`tests/reboot_drill.py` now keeps the pre-reboot fixture open
+  indefinitely so future runs also exercise in-flight reboot interruption;
+  abrupt mid-render `interrupted` recovery without replay is independently
+  verified on Linux by `tests/gateway.py`).
+- **Release baselines**: See [benchmarks.md](benchmarks.md) for release
+  `tests/measure.py` and real-engine `tests/benchmark_engines.py` results.
