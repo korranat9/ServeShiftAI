@@ -78,8 +78,15 @@ async fn save(
     let Json(c) = body.map_err(|_| Problem(StatusCode::BAD_REQUEST, "invalid_catalog"))?;
     Ok(Json(json!({"revision":a.scheduler.update(c)?})))
 }
-async fn drain(State(a): State<App>, Path(id): Path<String>) -> Result<StatusCode, Problem> {
-    a.scheduler.drain(&id)?;
+async fn control(
+    State(a): State<App>,
+    Path((id, action)): Path<(String, String)>,
+) -> Result<StatusCode, Problem> {
+    if action == "drain" {
+        a.scheduler.drain(&id)?
+    } else {
+        a.scheduler.control(&id, &action)?
+    }
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -91,13 +98,20 @@ pub fn routes(
 ) -> Router {
     let inference = Router::new()
         .route("/v1/models", get(models))
+        .route(
+            "/services/{id}/{*rest}",
+            axum::routing::any(crate::custom::handle),
+        )
+        .route("/services/{id}/", axum::routing::any(crate::custom::handle))
         .route("/v1/chat/completions", post(crate::chat::handle))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .route_layer(middleware::from_fn_with_state(user, authenticate));
     let control = Router::new()
         .route("/admin/status", get(status))
         .route("/admin/catalog", axum::routing::put(save))
-        .route("/admin/services/{id}/drain", post(drain))
+        .route("/admin/services/{id}/probe", post(crate::custom::probe))
+        .route("/admin/services/{id}/{action}", post(control))
+        .route("/admin/openapi", post(crate::custom::preview))
         .route_layer(middleware::from_fn_with_state(admin, authenticate));
     Router::new().merge(inference).merge(control)
         .route("/health",get(||async{Json(json!({"ok":true}))}))

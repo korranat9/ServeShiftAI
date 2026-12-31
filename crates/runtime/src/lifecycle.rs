@@ -46,6 +46,7 @@ pub async fn launch(
     profile: Option<Profile>,
     client: &reqwest::Client,
     cancel: tokio::sync::oneshot::Receiver<()>,
+    devices: Option<Vec<String>>,
 ) -> Result<Instance, &'static str> {
     let budget = Duration::from_millis(s.startup_ms);
     let mut instance = Instance(None);
@@ -53,9 +54,12 @@ pub async fn launch(
         let p = profile.ok_or("missing_profile")?;
         // Never adopt a listener left behind by another process.
         drop(TcpListener::bind((Ipv4Addr::LOCALHOST, p.port)).map_err(|_| "port_in_use")?);
-        let child = Command::new(p.executable)
-            .args(p.args)
-            .env_clear()
+        let mut command = Command::new(p.executable);
+        command.args(p.args).env_clear();
+        if let Some(ids) = devices {
+            command.env("CUDA_VISIBLE_DEVICES", ids.join(","));
+        }
+        let child = command
             .env("PATH", "/usr/local/bin:/usr/bin:/bin")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

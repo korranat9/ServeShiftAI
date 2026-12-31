@@ -28,6 +28,7 @@ fn open(services: Vec<Service>, capacity: u16, max_queue: usize) -> (Scheduler, 
         .update(Catalog {
             revision: 0,
             services,
+            ..Default::default()
         })
         .unwrap();
     (scheduler, dir)
@@ -171,4 +172,109 @@ async fn capacity_pressure_reclaims_only_the_needed_idle_slots() {
     assert_eq!(s.snapshot().services[0].state, State::Cold);
     assert_eq!(s.snapshot().services[1].state, State::Ready);
     assert_eq!(s.snapshot().reserved, 2);
+}
+
+fn gpu(id: &str, devices: &[&str], count: u8, mb: u32) -> Service {
+    let mut job = spec(id, 2);
+    let r = &mut job.resources;
+    r.gpu_count = count;
+    r.gpu_ids = devices.iter().map(|id| id.to_string()).collect();
+    r.vram_mib = mb;
+    job
+}
+
+#[tokio::test(start_paused = true)]
+async fn share_only_when_every_resource_fits() {
+    let mut first = gpu("first", &[], 1, 4096);
+    first.resources.cpu_threads = 7;
+    first.resources.ram_mib = 32000;
+    let mut cpu = spec("cpu", 2);
+    cpu.resources.cpu_threads = 6;
+    let mut ram = spec("ram", 2);
+    ram.resources.ram_mib = 18000;
+    let mut exclusive = gpu("exclusive", &["gpu-a"], 1, 512);
+    exclusive.resources.exclusive = true;
+    let (s, _dir) = open(
+        vec![
+            first,
+            gpu("second", &[], 1, 4096),
+            gpu("both", &[], 2, 8192),
+            cpu,
+            ram,
+            exclusive,
+        ],
+        6,
+        8,
+    );
+    s.control("first", "start").unwrap();
+    s.control("second", "start").unwrap();
+    let snap = s.snapshot();
+    assert_eq!(snap.free.gpus["gpu-a"], 6144);
+    assert_eq!(snap.free.gpus["gpu-b"], 14336);
+    assert_eq!(snap.free.cpu_threads, 5);
+    assert_eq!(snap.free.ram_mib, 17152);
+    for blocked in ["cpu", "ram", "both", "exclusive"] {
+        assert_eq!(s.control(blocked, "start"), Err(Failure::Conflict));
+    }
+    assert_eq!(s.snapshot().reserved, 2);
+    s.control("second", "stop").unwrap();
+    for _ in 0..6 {
+        tick().await;
+    }
+    s.control("both", "start").unwrap();
+    let snap = s.snapshot();
+    assert_eq!(
+        snap.services
+            .iter()
+            .find(|x| x.id == "both")
+            .unwrap()
+            .devices,
+        ["gpu-a", "gpu-b"]
+    );
+    assert_eq!(snap.free.gpus["gpu-a"], 2048);
+    assert_eq!(snap.free.gpus["gpu-b"], 6144);
+}
+
+#[tokio::test(start_paused = true)]
+async fn contention_reclaims_only_the_needed_device() {
+    let (s, _dir) = open(
+        vec![
+            gpu("a", &["gpu-a"], 1, 12000),
+            gpu("b", &["gpu-b"], 1, 12000),
+            gpu("c", &["gpu-b"], 1, 8000),
+        ],
+        3,
+        8,
+    );
+    drop(s.acquire("a").await.unwrap());
+    drop(s.acquire("b").await.unwrap());
+    let active = s.acquire("c").await.unwrap();
+    let snap = s.snapshot();
+    assert_eq!(snap.services[0].state, State::Ready);
+    assert_eq!(snap.services[1].state, State::Cold);
+    assert_eq!(snap.services[2].devices, ["gpu-b"]);
+    s.control("c", "stop").unwrap();
+    assert!(matches!(s.acquire("c").await, Err(Failure::Unknown)));
+    tick().await;
+    assert_eq!(s.snapshot().services[2].active, 1);
+    drop(active);
+    for _ in 0..5 {
+        tick().await;
+    }
+    assert_eq!(s.snapshot().reserved, 1);
+    assert_eq!(s.snapshot().services[0].starts, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn live_mode_requires_fresh_data_and_valid_affinity() {
+    let (s, _dir) = open(vec![gpu("job", &[], 2, 1024)], 2, 8);
+    let mut c = s.snapshot().catalog;
+    c.services[0].resources.gpu_ids = vec!["gpu-a".into()];
+    assert_eq!(s.update(c), Err(Failure::Invalid));
+    let mut c = s.snapshot().catalog;
+    c.budget.live = true;
+    s.update(c).unwrap();
+    assert_eq!(s.control("job", "start"), Err(Failure::Conflict));
+    assert_eq!(s.snapshot().reserved, 0);
+    assert_eq!(s.snapshot().free.gpus["gpu-a"], 0);
 }

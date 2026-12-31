@@ -15,6 +15,7 @@ registry.workspace = true
 tokio.workspace = true
 reqwest.workspace = true
 nix = { version = "0.30", features = ["signal"] }
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -1,6 +1,8 @@
 //! Single-host scheduler. Only the coordinator mutates service state.
 //! Lifecycle tasks never hold the admission lock during network or process I/O.
 mod lifecycle;
+mod placement;
+pub mod telemetry;
 use lifecycle::Instance;
 use registry::{Catalog, Profiles, Service, Store};
 use serde::Serialize;
@@ -38,6 +40,8 @@ pub enum State {
 
 #[derive(Serialize)]
 pub struct Status {
+    pub pinned: bool,
+    pub devices: Vec<String>,
     pub id: String,
     pub state: State,
     pub active: u16,
@@ -52,6 +56,9 @@ pub struct Waiting {
 }
 #[derive(Serialize)]
 pub struct Snapshot {
+    pub host: Option<telemetry::Host>,
+    pub profiles: BTreeMap<String, u16>,
+    pub free: registry::resources::Budget,
     pub catalog: Catalog,
     pub capacity: u16,
     pub reserved: u16,
@@ -60,10 +67,13 @@ pub struct Snapshot {
 }
 
 struct Entry {
+    pinned: bool,
+    devices: Vec<String>,
     spec: Service,
     state: State,
     active: u16,
     idle_since: Instant,
+    ready_since: Option<std::time::Instant>,
     instance: Option<Instance>,
     starts: u64,
     error: Option<&'static str>,
@@ -73,10 +83,13 @@ struct Entry {
 impl Entry {
     fn new(spec: Service) -> Self {
         Self {
+            pinned: false,
+            devices: vec![],
             spec,
             state: State::Cold,
             active: 0,
             idle_since: Instant::now(),
+            ready_since: None,
             instance: None,
             starts: 0,
             error: None,
@@ -116,6 +129,7 @@ enum Event {
     Released(String),
 }
 struct Inner {
+    host: Option<telemetry::Host>,
     catalog: Catalog,
     capacity: u16,
     profiles: Profiles,
@@ -145,7 +159,7 @@ impl Scheduler {
         client: reqwest::Client,
     ) -> anyhow::Result<Self> {
         let catalog = store.load()?;
-        registry::validate(&catalog.services, &profiles, capacity, listen)?;
+        registry::validate(&catalog, &profiles, capacity, listen)?;
         let entries = catalog
             .services
             .iter()
@@ -153,6 +167,7 @@ impl Scheduler {
             .collect();
         let (tx, rx) = mpsc::unbounded_channel();
         let inner = Arc::new(Mutex::new(Inner {
+            host: None,
             catalog,
             profiles,
             capacity,
@@ -178,9 +193,19 @@ impl Scheduler {
         });
         Ok(Self { inner, notify })
     }
+    pub fn monitor(&self) {
+        tokio::spawn(telemetry::run(self.clone()));
+    }
     pub fn snapshot(&self) -> Snapshot {
         let a = self.inner.lock().expect("scheduler");
         Snapshot {
+            profiles: a
+                .profiles
+                .iter()
+                .map(|(id, p)| (id.clone(), p.port))
+                .collect(),
+            host: a.host.as_ref().filter(|h| h.fresh()).cloned(),
+            free: a.free(),
             catalog: a.catalog.clone(),
             capacity: a.capacity,
             reserved: a.reserved(),
@@ -188,6 +213,12 @@ impl Scheduler {
                 .entries
                 .values()
                 .map(|e| Status {
+                    pinned: e.pinned,
+                    devices: if e.reserved() {
+                        e.devices.clone()
+                    } else {
+                        vec![]
+                    },
                     id: e.spec.id.clone(),
                     state: e.state,
                     active: e.active(),
@@ -205,7 +236,7 @@ impl Scheduler {
                         State::Starting => "starting",
                         State::Ready => "concurrency",
                         State::Draining => "draining",
-                        _ => "capacity",
+                        _ => a.place(&a.entries[&t.id].spec).err().unwrap_or("priority"),
                     },
                 })
                 .collect(),
@@ -219,7 +250,10 @@ impl Scheduler {
         if next.revision != a.catalog.revision {
             return Err(Failure::Conflict);
         }
-        registry::validate(&next.services, &a.profiles, a.capacity, a.listen)
+        if next.budget != a.catalog.budget && (a.reserved() > 0 || !a.queue.is_empty()) {
+            return Err(Failure::Conflict);
+        }
+        registry::validate(&next, &a.profiles, a.capacity, a.listen)
             .map_err(|_| Failure::Invalid)?;
         for (id, e) in &a.entries {
             if (e.reserved() || a.queue.iter().any(|t| t.id == *id))
@@ -242,6 +276,14 @@ impl Scheduler {
         Ok(a.catalog.revision)
     }
     pub async fn acquire(&self, alias: &str) -> Result<Lease, Failure> {
+        self.acquire_for(|s| s.aliases.iter().any(|v| v == alias))
+            .await
+    }
+    pub async fn route(&self, id: &str, path: &str, method: &str) -> Result<Lease, Failure> {
+        self.acquire_for(|s| s.id == id && s.operations.iter().any(|o| o.matches(method, path)))
+            .await
+    }
+    async fn acquire_for(&self, accept: impl Fn(&Service) -> bool) -> Result<Lease, Failure> {
         let (reply, rx) = oneshot::channel();
         {
             let mut a = self.inner.lock().expect("scheduler");
@@ -252,7 +294,7 @@ impl Scheduler {
                 .catalog
                 .services
                 .iter()
-                .find(|s| s.enabled && s.aliases.iter().any(|v| v == alias))
+                .find(|s| s.enabled && accept(s))
                 .ok_or(Failure::Unknown)?;
             let id = s.id.clone();
             if a.queue.len() >= a.max_queue {
@@ -267,18 +309,69 @@ impl Scheduler {
         self.notify.notify_one();
         rx.await.unwrap_or(Err(Failure::Shutdown))
     }
+    pub fn control(&self, id: &str, action: &str) -> Result<(), Failure> {
+        let mut a = self.inner.lock().expect("scheduler");
+        if a.closing {
+            return Err(Failure::Shutdown);
+        }
+        let e = a.entries.get(id).ok_or(Failure::Unknown)?;
+        let placement = match action {
+            "stop" | "auto" => None,
+            "start" if e.state == State::Ready || e.state == State::Starting => None,
+            "start" if !e.reserved() => Some(a.place(&e.spec).map_err(|_| Failure::Conflict)?),
+            "start" => return Err(Failure::Conflict),
+            _ => return Err(Failure::Unknown),
+        };
+        let enabled = action != "stop";
+        if enabled != e.spec.enabled {
+            let mut next = a.catalog.clone();
+            next.services
+                .iter_mut()
+                .find(|s| s.id == id)
+                .unwrap()
+                .enabled = enabled;
+            next.revision = a
+                .store
+                .save(&next, &a.profiles, a.capacity, a.listen)
+                .map_err(|_| Failure::Storage)?;
+            a.catalog = next;
+        }
+        let entry = a.entries.get_mut(id).unwrap();
+        entry.spec.enabled = enabled;
+        entry.pinned = action == "start";
+        if let Some(devices) = placement {
+            a.start(id, devices);
+        }
+        if !enabled {
+            let mut kept = Vec::new();
+            for t in a.queue.drain(..) {
+                if t.id == id {
+                    let _ = t.reply.send(Err(Failure::Shutdown));
+                } else {
+                    kept.push(t)
+                }
+            }
+            a.queue = kept;
+        }
+        self.notify.notify_one();
+        Ok(())
+    }
     pub fn drain(&self, id: &str) -> Result<(), Failure> {
         let mut a = self.inner.lock().expect("scheduler");
         let e = a.entries.get(id).ok_or(Failure::Unknown)?;
         if e.active() > 0 || e.state != State::Ready || a.queue.iter().any(|t| t.id == id) {
             return Err(Failure::Conflict);
         }
+        a.entries.get_mut(id).unwrap().pinned = false;
         a.stop(id);
         Ok(())
     }
     pub fn close(&self) {
         let mut a = self.inner.lock().expect("scheduler");
         a.closing = true;
+        for e in a.entries.values_mut() {
+            e.pinned = false;
+        }
         for t in a.queue.drain(..) {
             let _ = t.reply.send(Err(Failure::Shutdown));
         }
@@ -318,19 +411,23 @@ impl Inner {
             let _ = tx.send(Event::Stopped(id, child.stop(ms).await));
         });
     }
-    fn start(&mut self, id: &str) {
+    fn start(&mut self, id: &str, devices: Vec<String>) {
         let e = self.entries.get_mut(id).expect("registered");
+        e.devices = devices;
+        e.ready_since = None;
         e.state = State::Starting;
         let (cancel, rx) = oneshot::channel();
         e.cancel = Some(cancel);
         e.starts += 1;
         e.error = None;
         let tx = self.tx.clone();
+        let devices = e.devices.clone();
+        let live = self.catalog.budget.live;
         let profile = self.profiles.get(id).cloned();
         let s = e.spec.clone();
         let client = self.client.clone();
         tokio::spawn(async move {
-            let result = lifecycle::launch(&s, profile, &client, rx).await;
+            let result = lifecycle::launch(&s, profile, &client, rx, live.then_some(devices)).await;
             let _ = tx.send(Event::Started(s.id, result));
         });
     }
@@ -356,11 +453,13 @@ impl Inner {
                         }
                         Ok(child) => {
                             e.state = State::Ready;
+                            e.ready_since = Some(std::time::Instant::now());
                             e.instance = Some(child);
                             e.fresh = true;
                             e.idle_since = Instant::now();
                         }
                         Err(code) => {
+                            e.pinned = false;
                             e.state = State::Error;
                             e.error = Some(code);
                             let mut pending = Vec::new();
@@ -384,6 +483,7 @@ impl Inner {
         for e in self.entries.values_mut() {
             if e.instance.as_mut().is_some_and(Instance::exited) {
                 e.instance = None;
+                e.pinned = false;
                 e.error = Some("child_exited");
                 e.state = State::Error;
             }
@@ -408,7 +508,7 @@ impl Inner {
                 t.since,
             )
         });
-        let mut pressure = 0;
+        let mut pressure = std::collections::BTreeSet::new();
         for t in pending {
             let e = &self.entries[&t.id];
             if e.error == Some("stop_failed") {
@@ -417,7 +517,7 @@ impl Inner {
             }
             if e.state == State::Ready
                 && e.active() < e.spec.concurrency
-                && (pressure == 0 || e.fresh)
+                && (!pressure.contains(&t.id) || e.fresh)
             {
                 let lease = Lease {
                     service: e.spec.clone(),
@@ -430,11 +530,13 @@ impl Inner {
                 e.fresh = false;
                 continue;
             }
-            if matches!(e.state, State::Cold | State::Error) && e.active() == 0 && pressure == 0 {
-                if e.spec.slots <= self.capacity - self.reserved() {
-                    self.start(&t.id);
-                } else {
-                    pressure = e.spec.slots - (self.capacity - self.reserved());
+            if matches!(e.state, State::Cold | State::Error)
+                && e.active() == 0
+                && pressure.is_empty()
+            {
+                match self.place(&e.spec) {
+                    Ok(devices) => self.start(&t.id, devices),
+                    Err(_) => pressure = self.blockers(&e.spec),
                 }
             }
             self.queue.push(t);
@@ -444,41 +546,31 @@ impl Inner {
         // during cancellation join the next launch.
         let demanded: std::collections::BTreeSet<_> = self.queue.iter().map(|t| &t.id).collect();
         let mut evict = vec![];
-        let mut candidates = vec![];
+
         for (id, e) in &mut self.entries {
-            if !demanded.contains(id) {
+            if !e.pinned && !demanded.contains(id) {
                 if let Some(cancel) = e.cancel.take() {
                     let _ = cancel.send(());
                     e.state = State::Draining;
                 }
                 if e.fresh && e.active == 0 && e.state == State::Ready {
                     evict.push(id.clone());
-                    pressure = pressure.saturating_sub(e.spec.slots);
+
                     e.fresh = false;
                     continue;
                 }
             }
             e.fresh = false;
-            if e.state == State::Draining {
-                pressure = pressure.saturating_sub(e.spec.slots);
-            }
-            if e.state != State::Ready || e.active > 0 {
-                continue;
-            }
-            if self.closing || e.idle_since.elapsed() >= Duration::from_millis(e.spec.idle_ms) {
+            if e.state == State::Ready
+                && e.active == 0
+                && !e.pinned
+                && (self.closing
+                    || !e.spec.enabled
+                    || pressure.contains(id)
+                    || e.idle_since.elapsed() >= Duration::from_millis(e.spec.idle_ms))
+            {
                 evict.push(id.clone());
-                pressure = pressure.saturating_sub(e.spec.slots);
-            } else {
-                candidates.push((e.idle_since, id.clone(), e.spec.slots));
             }
-        }
-        candidates.sort();
-        for (_, id, slots) in candidates {
-            if pressure == 0 {
-                break;
-            }
-            pressure = pressure.saturating_sub(slots);
-            evict.push(id);
         }
         for id in evict {
             self.stop(&id);

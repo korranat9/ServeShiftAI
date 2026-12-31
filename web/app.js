@@ -1,5 +1,31 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
+const theme = $("theme");
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  document.documentElement.dataset.theme =
+    theme.value === "system"
+      ? systemDark.matches
+        ? "dark"
+        : "light"
+      : theme.value;
+}
+try {
+  const saved = localStorage.getItem("serveshiftai.theme");
+  if (["light", "dark", "system"].includes(saved)) theme.value = saved;
+} catch {
+  /* Use the system preference if storage is unavailable. */
+}
+theme.onchange = () => {
+  applyTheme();
+  try {
+    localStorage.setItem("serveshiftai.theme", theme.value);
+  } catch {
+    /* Session only. */
+  }
+};
+systemDark.addEventListener("change", applyTheme);
+applyTheme();
 const editor = $("editor");
 const form = $("serviceForm");
 const field = (name) => form.elements.namedItem(name);
@@ -34,8 +60,8 @@ function message(text = "") {
 }
 const errors = {
   401: "The admin token was rejected.",
-  409: "This service is busy or the registry changed. Wait for idle, drain if ready, then reopen the editor.",
-  422: "Check IDs, unique aliases, limits and the local profile for this port.",
+  409: "Busy service, insufficient capacity or outdated settings. Check reservations and reopen the editor.",
+  422: "Check service IDs, aliases, GPU eligibility, resource limits and approved profiles.",
   400: "Some fields are missing or invalid.",
 };
 async function request(path, method = "GET", payload) {
@@ -43,9 +69,10 @@ async function request(path, method = "GET", payload) {
     method,
     headers: {
       Authorization: "Bearer " + token,
-      "Content-Type": "application/json",
+      "Content-Type":
+        typeof payload === "string" ? "text/plain" : "application/json",
     },
-    body: JSON.stringify(payload),
+    body: typeof payload === "string" ? payload : JSON.stringify(payload),
     signal: AbortSignal.timeout(6000),
   });
   if (!res.ok)
@@ -72,80 +99,135 @@ function render(s) {
   const enabled = specs.filter((x) => x.enabled);
   $("connection").textContent = "Gateway online";
   $("updated").textContent = "Updated " + new Date().toLocaleTimeString();
-  if (previous === JSON.stringify(s)) return;
-  previous = JSON.stringify(s);
-  $("capacity").textContent = s.reserved + " / " + s.capacity;
-  $("slots").replaceChildren(
-    ...Array.from({ length: s.capacity }, (_, i) =>
-      node("i", "", i < s.reserved ? "used" : ""),
-    ),
-  );
-  $("ready").textContent =
-    s.services.filter((x) => x.state === "ready").length +
-    " / " +
-    enabled.length;
-  $("models").textContent =
-    enabled.reduce((n, x) => n + x.aliases.length, 0) + " model aliases";
-  $("active").textContent = s.services.reduce((n, x) => n + x.active, 0);
-  $("limit").textContent =
-    s.services.reduce((n, x) => n + x.starts, 0) + " starts across services";
+  monitor(s);
+  const key = JSON.stringify([s.catalog, s.services, s.capacity]);
+  if (previous !== key) {
+    previous = key;
+    $("mode").textContent = s.catalog.budget.live ? "Live" : "Simulated";
+    $("capacity").textContent = s.reserved + " / " + s.capacity;
+    $("slots").replaceChildren(
+      ...Array.from({ length: s.capacity }, (_, i) =>
+        node("i", "", i < s.reserved ? "used" : ""),
+      ),
+    );
+    $("ready").textContent =
+      s.services.filter((x) => x.state === "ready").length +
+      " / " +
+      enabled.length;
+    $("models").textContent =
+      enabled.reduce((n, x) => n + x.aliases.length, 0) + " model aliases";
+    $("active").textContent = s.services.reduce((n, x) => n + x.active, 0);
+    $("limit").textContent =
+      s.services.reduce((n, x) => n + x.starts, 0) + " starts across services";
+    $("revision").textContent = "Revision " + s.catalog.revision;
+    const rows = specs.map((spec) => {
+      const state = s.services.find((x) => x.id === spec.id);
+      const row = node("div", "", "item");
+      const label = node("div", "");
+      label.append(
+        node(
+          "span",
+          spec.enabled ? state.state : "disabled",
+          "tag " + state.state,
+        ),
+        node("small", state.error || spec.backend),
+      );
+      const actions = node("div", "", "actions");
+      function control(action, title, disabled = false) {
+        return button(
+          title,
+          async (e) => {
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            try {
+              message();
+              const result = await request(
+                "services/" + spec.id + "/" + action,
+                "POST",
+              );
+              if (result)
+                message(
+                  spec.name +
+                    " · " +
+                    (result.synthetic
+                      ? "Mock ready (synthetic)"
+                      : result.ready
+                        ? "Connected · readiness check passed"
+                        : "Connection failed · check port and readiness path"),
+                );
+              await refresh();
+            } catch (e) {
+              message(e.message);
+            } finally {
+              btn.disabled = disabled;
+            }
+          },
+          disabled,
+        );
+      }
+      actions.append(
+        control(
+          "start",
+          state.pinned ? "Pinned" : "Start",
+          state.pinned || state.state === "draining",
+        ),
+        control("probe", "Test"),
+        control("stop", "Stop", !spec.enabled),
+        control("auto", "Auto", spec.enabled && !state.pinned),
+        control(
+          "drain",
+          "Drain",
+          state.active !== 0 || state.state !== "ready",
+        ),
+        button("Edit", () => openForm(spec)),
+      );
+      const r = spec.resources;
+      const summary = [
+        r.cpu_threads && r.cpu_threads + " CPU",
+        r.ram_mib && r.ram_mib + " MiB RAM",
+        r.gpu_count && r.gpu_count + " × " + r.vram_mib + " MiB VRAM",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const info = pair(
+        spec.name,
+        spec.operations.length
+          ? "/services/" + spec.id + "/ · " + spec.operations.length + " routes"
+          : spec.aliases.join(", "),
+      );
+      if (summary) info.append(node("small", summary));
+      if (state.devices.length)
+        info.append(
+          node("small", "Assigned " + state.devices.map(shortId).join(", ")),
+        );
+      row.append(
+        info,
+        label,
+        pair(state.active + " / " + spec.concurrency, "In flight"),
+        pair(
+          spec.slots + " slot" + (spec.slots === 1 ? "" : "s"),
+          "Priority " + spec.priority,
+        ),
+        actions,
+      );
+      return row;
+    });
+    $("rows").replaceChildren(
+      ...(rows.length
+        ? rows
+        : [
+            node(
+              "div",
+              "Add a service to make its models discoverable.",
+              "empty",
+            ),
+          ]),
+    );
+  }
   $("waiting").textContent = s.queue.length;
   $("longest").textContent = s.queue.length
     ? "Longest wait " + Math.max(...s.queue.map((x) => x.wait_ms)) + " ms"
     : "Queue clear";
-  $("revision").textContent = "Revision " + s.catalog.revision;
-  const rows = specs.map((spec) => {
-    const state = s.services.find((x) => x.id === spec.id);
-    const row = node("div", "", "item");
-    const label = node("div", "");
-    label.append(
-      node(
-        "span",
-        spec.enabled ? state.state : "disabled",
-        "tag " + state.state,
-      ),
-      node("small", state.error || spec.backend),
-    );
-    const actions = node("div", "", "actions");
-    actions.append(
-      button(
-        "Drain",
-        async () => {
-          try {
-            message();
-            await request("services/" + spec.id + "/drain", "POST");
-            await refresh();
-          } catch (e) {
-            message(e.message);
-          }
-        },
-        state.active !== 0 || state.state !== "ready",
-      ),
-      button("Edit", () => openForm(spec)),
-    );
-    row.append(
-      pair(spec.name, spec.aliases.join(", ")),
-      label,
-      pair(state.active + " / " + spec.concurrency, "In flight"),
-      pair(
-        spec.slots + " slot" + (spec.slots === 1 ? "" : "s"),
-        "Priority " + spec.priority,
-      ),
-      actions,
-    );
-    return row;
-  });
-  $("rows").replaceChildren(
-    ...(rows.length
-      ? rows
-      : [
-          node(
-            "div",
-            "Add a service to make its models discoverable.",
-            "empty",
-          ),
-        ]),
-  );
   const queue = s.queue.map((t, i) => {
     const row = node("div", "", "item");
     row.append(
@@ -209,10 +291,20 @@ $("export").onclick = () => {
 function controller() {
   const kind = field("backend").value;
   const port = field("port");
+  $("profiles").hidden = kind !== "process";
+  field("id").readOnly = !!editing || kind === "process";
+  port.readOnly = kind === "process";
+  $("profile").disabled = kind !== "process" || !!editing;
+  if (kind === "process") {
+    const id = editing || $("profile").value;
+    field("id").value = id;
+    port.value = snapshot.profiles[id] || 0;
+    $("profile").value = id;
+  }
   port.disabled = kind === "mock";
   port.min = port.disabled ? 0 : 1024;
   if (port.disabled) port.value = 0;
-  else if (Number(port.value) === 0) port.value = 8080;
+  else if (kind === "http" && Number(port.value) === 0) port.value = 8080;
   $("hint").textContent = {
     mock: "Synthetic replies for testing. No engine or GPU required.",
     http: "An existing HTTP server on 127.0.0.1. Draining releases the reservation only.",
@@ -224,6 +316,40 @@ function openForm(service) {
   message();
   draft = structuredClone(snapshot.catalog);
   editing = service?.id;
+  form.reset();
+  $("profile").replaceChildren(
+    ...Object.entries(snapshot.profiles)
+      .filter(([id]) =>
+        editing ? id === editing : !draft.services.some((x) => x.id === id),
+      )
+      .map(([id, port]) => new Option(id + " · " + port, id)),
+  );
+  field("backend").querySelector('[value="process"]').disabled =
+    !$("profile").options.length;
+  $("specError").textContent = "";
+  $("interface").value = service?.operations.length ? "custom" : "chat";
+  displayRoutes(service?.operations || []);
+  const r = service?.resources || {};
+  for (const [id, key, max] of [
+    ["cpu", "cpu_threads", draft.budget.cpu_threads],
+    ["ram", "ram_mib", draft.budget.ram_mib],
+    ["count", "gpu_count", Object.keys(draft.budget.gpus).length],
+    ["vram", "vram_mib", Math.max(0, ...Object.values(draft.budget.gpus))],
+  ]) {
+    $(id).value = r[key] || 0;
+    $(id).max = max;
+  }
+  $("exclusive").checked = !!r.exclusive;
+  $("devices").replaceChildren(
+    ...Object.entries(draft.budget.gpus).map(([id, mb]) =>
+      choice(
+        deviceName(id) + " · " + mb + " MiB",
+        id,
+        r.gpu_ids?.includes(id) || false,
+      ),
+    ),
+  );
+  gpuFields();
   const defaults = {
     id: "",
     name: "",
@@ -242,6 +368,7 @@ function openForm(service) {
     enabled: true,
   };
   for (const [name, value] of Object.entries(service || defaults)) {
+    if (!field(name)) continue;
     if (name === "enabled") field(name).checked = value;
     else field(name).value = Array.isArray(value) ? value.join(", ") : value;
   }
@@ -251,7 +378,9 @@ function openForm(service) {
   $("remove").hidden = !editing;
   $("editError").textContent = "";
   controller();
+  apiFields();
   editor.showModal();
+  editor.querySelector(".formbody").scrollTop = 0;
 }
 field("backend").onchange = controller;
 $("add").onclick = () => openForm();
@@ -288,9 +417,267 @@ form.onsubmit = (e) => {
       spec[el.name] = Number(el.value);
     else spec[el.name] = el.value.trim();
   }
+  const custom = $("interface").value === "custom";
+  spec.operations = custom ? selected("routes").map((i) => routes[i]) : [];
+  if (custom) {
+    spec.aliases = [];
+    spec.model = "";
+    if (!spec.operations.length) {
+      $("editError").textContent = "Preview and select at least one operation.";
+      return;
+    }
+  }
+  const count = Number($("count").value);
+  spec.resources = {
+    cpu_threads: Number($("cpu").value),
+    ram_mib: Number($("ram").value),
+    gpu_count: count,
+    vram_mib: count ? Number($("vram").value) : 0,
+    gpu_ids: count ? selected("devices") : [],
+    exclusive: count > 0 && $("exclusive").checked,
+  };
+  if (
+    count &&
+    Object.entries(draft.budget.gpus).filter(
+      ([id, mb]) =>
+        (!spec.resources.gpu_ids.length ||
+          spec.resources.gpu_ids.includes(id)) &&
+        mb >= spec.resources.vram_mib,
+    ).length < count
+  ) {
+    $("editError").textContent =
+      "Too few eligible GPUs with enough VRAM. Check Resources.";
+    return;
+  }
   const services = editing
     ? draft.services.map((x) => (x.id === editing ? spec : x))
     : [...draft.services, spec];
   commit({ ...draft, services });
 };
 navigate();
+
+const shortId = (id) => (id.length > 16 ? id.slice(0, 12) + "…" : id);
+function deviceName(id) {
+  const gpu = snapshot.host?.gpus?.find((g) => g.id === id);
+  return gpu ? gpu.name + " · " + shortId(id) : id;
+}
+function monitor({ host: h, free: f }) {
+  const meters = $("meters");
+  const gib = (mb) => (mb / 1024).toFixed(1) + " GiB";
+  const amounts = Object.entries(f.gpus).map(
+    ([id, mb]) => shortId(id) + " " + gib(mb),
+  );
+  $("free").textContent = [
+    f.live ? "Available to schedule" : "Simulation remaining",
+    f.cpu_threads + " threads",
+    gib(f.ram_mib) + " RAM",
+    ...amounts,
+  ].join("  ·  ");
+  $("sample").textContent = h
+    ? "Sampled " + new Date(h.sampled_ms).toLocaleTimeString()
+    : "Sampling…";
+  if (!h) {
+    meters.replaceChildren();
+    return;
+  }
+  function gauge(title, value, percent, detail) {
+    const card = node("div", "", "gauge");
+    const line = node("div", "", "capline");
+    line.append(node("strong", title), node("b", value));
+    const bar = node("progress", "");
+    bar.max = 100;
+    bar.value = percent;
+    bar.setAttribute("aria-label", title);
+    card.append(line, bar, node("small", detail));
+    return card;
+  }
+  const ram = h.ram_total_mib - h.ram_available_mib;
+  const cards = [
+    gauge(
+      "CPU",
+      Math.round(h.cpu_percent) + "%",
+      h.cpu_percent,
+      h.threads + " logical threads",
+    ),
+    gauge(
+      "RAM",
+      gib(ram),
+      (100 * ram) / h.ram_total_mib,
+      gib(h.ram_available_mib) + " available of " + gib(h.ram_total_mib),
+    ),
+  ];
+  const metric = (x, unit) => (x == null ? "—" : Math.round(x) + unit);
+  for (const [i, g] of (h.gpus || []).entries()) {
+    const card = gauge(
+      "GPU " + i,
+      metric(g.utilization, "%"),
+      g.utilization ?? 0,
+      g.name + " · " + shortId(g.id),
+    );
+    card.title = g.id;
+    card.append(
+      node("small", gib(g.free_mib) + " free of " + gib(g.total_mib)),
+      node(
+        "small",
+        [
+          metric(g.temperature, " °C"),
+          metric(g.watts, " W"),
+          "Fan " + metric(g.fan, "%"),
+        ].join(" · "),
+      ),
+    );
+    cards.push(card);
+  }
+  if (!h.gpus?.length) cards.push(pair("NVIDIA GPU", "Telemetry unavailable"));
+  meters.replaceChildren(...cards);
+}
+function choice(title, value, checked) {
+  const label = node("label", "", "check");
+  const input = node("input", "");
+  input.type = "checkbox";
+  input.value = value;
+  input.checked = checked;
+  label.append(input, title);
+  return label;
+}
+const selected = (id) =>
+  Array.from($(id).querySelectorAll("input:checked"), (x) => x.value);
+let routes = [];
+function displayRoutes(items) {
+  routes = items;
+  $("routes").replaceChildren(
+    ...items.map((r, i) => {
+      const label = choice(r.method + " " + r.path + " → " + r.status, i, true);
+      const box = node("details", "");
+      box.append(
+        node("summary", "Sample response"),
+        node("pre", JSON.stringify(r.example, null, 2)),
+      );
+      const row = node("div", "");
+      row.append(label, box);
+      return row;
+    }),
+  );
+}
+function apiFields() {
+  const custom = $("interface").value === "custom";
+  $("custom").hidden = !custom;
+  for (const k of ["aliases", "model"])
+    field(k).disabled = field(k).parentElement.hidden = custom;
+  $("prefix").textContent = "/services/" + (field("id").value || "{service}");
+}
+function gpuFields() {
+  const enabled = Number($("count").value) > 0;
+  $("affinity").hidden = $("vram").disabled = !enabled;
+  if (enabled && !Number($("vram").value)) $("vram").value = 1024;
+}
+$("count").oninput = gpuFields;
+$("interface").onchange = field("id").oninput = apiFields;
+$("profile").onchange = () => {
+  controller();
+  apiFields();
+};
+field("backend").onchange = $("profile").onchange;
+$("upload").onchange = async () => {
+  const file = $("upload").files[0];
+  if (!file) return;
+  displayRoutes([]);
+  $("document").value = "";
+  if (file.size > 524288) {
+    $("specError").textContent = "File exceeds 512 KiB.";
+    return;
+  }
+  $("document").value = await file.text();
+  $("preview").click();
+};
+$("document").oninput = () => displayRoutes([]);
+$("preview").onclick = async () => {
+  const source = $("document").value;
+  $("specError").textContent = "";
+  displayRoutes([]);
+  try {
+    const items = await request("openapi", "POST", source);
+    if (source === $("document").value) displayRoutes(items);
+  } catch {
+    $("specError").textContent =
+      "Could not import. Check the spec version, 512 KiB limit, paths and 2xx responses.";
+  }
+};
+function cardRow(id = "", mb = 8192) {
+  const row = node("div", "", "cardrow");
+  const name = node("label", "GPU ID"),
+    size = node("label", "VRAM (MiB)");
+  const key = node("input", ""),
+    amount = node("input", "");
+  key.value = id;
+  key.required = true;
+  key.maxLength = 128;
+  amount.type = "number";
+  amount.value = mb;
+  amount.min = 1;
+  amount.required = true;
+  name.append(key);
+  size.append(amount);
+  row.append(
+    name,
+    size,
+    button("Remove", () => row.remove()),
+  );
+  $("cards").append(row);
+}
+function setLimits(b) {
+  $("threads").value = b.cpu_threads;
+  $("memory").value = b.ram_mib;
+  $("live").checked = b.live;
+  $("cards").replaceChildren();
+  for (const [id, mb] of Object.entries(b.gpus)) cardRow(id, mb);
+}
+$("resources").onclick = () => {
+  draft = structuredClone(snapshot.catalog);
+  setLimits(draft.budget);
+  $("budgetError").textContent = "";
+  $("detect").disabled = !snapshot.host;
+  $("limits").showModal();
+};
+$("closeLimits").onclick = () => $("limits").close();
+$("addCard").onclick = () => cardRow();
+$("detect").onclick = () => {
+  const h = snapshot.host;
+  if (!h) return;
+  setLimits({
+    live: true,
+    cpu_threads: h.threads,
+    ram_mib: Math.max(1, h.ram_total_mib - 512),
+    gpus: Object.fromEntries(
+      (h.gpus || []).map((g) => [g.id, Math.max(1, g.total_mib - 512)]),
+    ),
+  });
+  $("budgetError").textContent = h.gpus?.length
+    ? ""
+    : "No NVIDIA devices detected. Saving will set a CPU-only budget.";
+};
+$("budgetForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const cards = Array.from($("cards").children, (row) => {
+    const [id, amount] = row.querySelectorAll("input");
+    return [id.value.trim(), Number(amount.value)];
+  });
+  const gpus = Object.fromEntries(cards);
+  if (Object.keys(gpus).length !== cards.length) {
+    $("budgetError").textContent = "GPU IDs must be unique.";
+    return;
+  }
+  const budget = {
+    live: $("live").checked,
+    cpu_threads: Number($("threads").value),
+    ram_mib: Number($("memory").value),
+    gpus,
+  };
+  try {
+    await request("catalog", "PUT", { ...draft, budget });
+    $("limits").close();
+    await refresh();
+  } catch (err) {
+    $("budgetError").textContent = err.message;
+  }
+};

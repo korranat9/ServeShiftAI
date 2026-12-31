@@ -38,10 +38,11 @@ pub async fn handle(
         lease.service.port
     );
     payload["model"] = Value::String(lease.service.model.clone());
-    let upstream = app
-        .client
-        .post(url)
-        .json(&payload)
+    forward(lease, app.client.post(url).json(&payload)).await
+}
+
+pub async fn forward(lease: Lease, upstream: reqwest::RequestBuilder) -> Result<Response, Problem> {
+    let upstream = upstream
         .send()
         .await
         .map_err(|_| Problem(StatusCode::BAD_GATEWAY, "upstream_unavailable"))?;

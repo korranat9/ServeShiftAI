@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
     <title>ServeShiftAI · Local console</title>
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/app.js"></script>
@@ -24,7 +24,14 @@
           <a href="#overview">Overview</a><a href="#services">Services</a
           ><a href="#queue">Queue</a>
         </nav>
-        <button id="lock" class="plain" hidden>Lock console</button>
+        <div class="appearance">
+          <select id="theme" aria-label="Color theme" title="Color theme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+          <button id="lock" class="plain" hidden>Lock console</button>
+        </div>
       </div>
     </header>
     <main class="shell">
@@ -55,7 +62,8 @@
             <h1 id="title">Overview</h1>
           </div>
           <div class="actions">
-            <button id="export">Export registry</button
+            <button id="resources">Resources</button
+            ><button id="export">Export registry</button
             ><button class="primary" id="add">＋ Add service</button>
           </div>
         </div>
@@ -63,7 +71,9 @@
         <div id="overview">
           <div class="metrics">
             <section class="card capacity">
-              <div class="capline">Resource slots <span>Simulated</span></div>
+              <div class="capline">
+                Resource slots <span id="mode">Simulated</span>
+              </div>
               <div class="number" id="capacity"></div>
               <div id="slots" aria-hidden="true"></div>
             </section>
@@ -83,6 +93,14 @@
               <small id="longest"></small>
             </section>
           </div>
+          <section class="panel">
+            <div class="panelbar">
+              <h2>Host monitor</h2>
+              <span id="sample"></span>
+            </div>
+            <div id="meters"></div>
+            <footer id="free"></footer>
+          </section>
         </div>
         <section class="panel" id="services">
           <div class="panelbar">
@@ -91,8 +109,9 @@
           </div>
           <div id="rows"></div>
           <footer>
-            Only idle services can be drained. HTTP services remain under
-            external control.
+            Start keeps a service ready. Auto wakes it on demand. Stop blocks
+            new requests and waits for active ones. External servers keep
+            running.
           </footer>
         </section>
         <section class="panel" id="queue">
@@ -125,6 +144,34 @@
                 required
                 pattern="[a-zA-Z0-9_\-]{1,48}"
             /></label>
+            <label class="wide"
+              >Interface<select id="interface">
+                <option value="chat">Chat completions</option>
+                <option value="custom">Custom API · OpenAPI / Swagger</option>
+              </select></label
+            >
+            <div id="custom" class="wide" hidden>
+              <label
+                >OpenAPI 3.0 / 3.1 or Swagger 2.0 · up to 512 KiB<input
+                  id="upload"
+                  type="file"
+                  accept=".json,.yaml,.yml"
+              /></label>
+              <textarea
+                id="document"
+                rows="4"
+                aria-label="API document"
+                placeholder="Or paste JSON or YAML here"
+              ></textarea>
+              <button type="button" id="preview">Preview routes</button>
+              <p role="alert" id="specError"></p>
+              <p>
+                Choose the paths to publish under <code id="prefix"></code>.
+                Mock returns sample JSON. Other controllers forward selected
+                requests to the local service.
+              </p>
+              <div id="routes"></div>
+            </div>
             <label
               >Model aliases · comma separated<input name="aliases" required
             /></label>
@@ -151,6 +198,9 @@
                 max="65535"
                 required
             /></label>
+            <label id="profiles" class="wide"
+              >Approved launch profile<select id="profile"></select
+            ></label>
             <p id="hint"></p>
             <label>Readiness path<input name="readiness" required /></label>
             <label
@@ -177,6 +227,37 @@
                 max="600000"
                 required
             /></label>
+          </fieldset>
+          <fieldset>
+            <legend>Service requirements</legend>
+            <label
+              >CPU threads<input type="number" id="cpu" min="0" required
+            /></label>
+            <label
+              >RAM (MiB)<input type="number" id="ram" min="0" required
+            /></label>
+            <label
+              >GPU count<input type="number" id="count" min="0" required
+            /></label>
+            <label
+              >VRAM per GPU (MiB)<input
+                type="number"
+                id="vram"
+                min="1"
+                required
+            /></label>
+            <div id="affinity" class="wide">
+              <p>Eligible GPUs · leave unchecked for any compatible device</p>
+              <div id="devices"></div>
+              <label class="check"
+                ><input type="checkbox" id="exclusive" />Reserve entire
+                devices</label
+              >
+            </div>
+            <small class="wide"
+              >Zero means no reservation. These estimates guide admission and do
+              not enforce memory or CPU limits.</small
+            >
           </fieldset>
           <fieldset>
             <legend>Admission</legend>
@@ -213,6 +294,56 @@
         <div class="panelbar bottom">
           <button class="warn" type="button" id="remove">Remove service</button
           ><button id="save" class="primary">Save changes</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="limits" aria-labelledby="limitsTitle">
+      <form id="budgetForm">
+        <div class="panelbar">
+          <h2 id="limitsTitle">Resource budget</h2>
+          <button type="button" id="closeLimits">Close</button>
+        </div>
+        <div class="formbody">
+          <fieldset>
+            <legend>Admission mode</legend>
+            <label class="wide check"
+              ><input type="checkbox" id="live" />Check live availability before
+              starting services</label
+            >
+            <small class="wide"
+              >Live mode checks idle CPU, available RAM and free VRAM by NVIDIA
+              UUID, leaving 512 MiB of RAM and VRAM in reserve. Simulation uses
+              only these budgets. Change budgets when the registry is idle and
+              drained.</small
+            >
+            <button type="button" id="detect" class="wide">
+              Use detected hardware
+            </button>
+            <label
+              >CPU threads<input
+                id="threads"
+                type="number"
+                required
+                min="1"
+                max="65535"
+            /></label>
+            <label
+              >RAM (MiB)<input id="memory" type="number" required min="1"
+            /></label>
+          </fieldset>
+          <fieldset>
+            <legend>GPU budgets</legend>
+            <div class="wide" id="cards"></div>
+            <button type="button" id="addCard">Add GPU</button>
+            <small class="wide"
+              >Keep IDs referenced by existing services or change their
+              eligibility first.</small
+            >
+          </fieldset>
+          <div id="budgetError" role="alert"></div>
+        </div>
+        <div class="panelbar bottom">
+          <button class="primary">Save budget</button>
         </div>
       </form>
     </dialog>

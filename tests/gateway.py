@@ -89,6 +89,69 @@ class Gateway(unittest.TestCase):
     def chat(self):
         return self.call("/v1/chat/completions", API, "POST", self.request)
 
+    def cli(self, *args):
+        env = dict(os.environ, SERVESHIFTAI_ADMIN_TOKEN=ADMIN)
+        env.pop("SERVESHIFTAI_API_TOKEN", None)
+        return subprocess.check_output(
+            [str(BINARY), "--port", str(self.port), *args], env=env, text=True, timeout=8)
+
+    def test_admin_cli_and_telemetry(self):
+        wait(lambda: self.status()["host"] is not None)
+        status = json.loads(self.cli("status"))
+        self.assertGreater(status["host"]["threads"], 0)
+        self.assertGreater(status["host"]["ram_total_mib"], 0)
+        self.assertEqual(status["profiles"], {"demo": self.upstream})
+        self.assertNotIn(self.fixture[0], str(status))
+        self.assertNotIn(ADMIN, str(status))
+        self.assertTrue(json.loads(self.cli("probe", "demo"))["synthetic"])
+        self.assertEqual(self.status()["reserved"], 0)
+        self.cli("start", "demo")
+        wait(lambda: self.status()["services"][0]["state"] == "ready")
+        self.assertTrue(self.status()["services"][0]["pinned"])
+        self.cli("auto", "demo")
+        self.assertFalse(self.status()["services"][0]["pinned"])
+        self.cli("drain", "demo")
+        wait(lambda: self.status()["reserved"] == 0)
+        self.cli("stop", "demo")
+        self.assertEqual(self.chat()[0], 404)
+        self.stop()
+        self.start()
+        self.assertFalse(self.status()["catalog"]["services"][0]["enabled"])
+        self.cli("auto", "demo")
+        self.assertEqual(self.chat()[0], 200)
+
+    def test_openapi_mock_and_cli_apply(self):
+        ops = json.loads(self.cli("openapi", str(ROOT / "examples/detection.yaml")))
+        catalog = json.loads(self.cli("export"))
+        self.assertEqual(len(ops), 2)
+        catalog["services"][0].update(model="", aliases=[], operations=ops)
+        file = self.folder / "catalog.json"
+        file.write_text(json.dumps(catalog))
+        self.cli("apply", str(file))
+        self.assertEqual(self.call("/v1/models")[1]["data"], [])
+        self.assertEqual(self.call("/services/demo/detect", ADMIN, "POST", {})[0], 401)
+        for url in ["detect", "jobs/1/reset", "jobs/a%2fb"]:
+            self.assertEqual(self.call("/services/demo/" + url)[0], 404)
+        self.assertEqual(self.status()["reserved"], 0)
+        self.assertEqual(self.call("/services/demo/jobs/23"), (200, {"status": "ready"}))
+        code, value = self.call("/services/demo/detect", API, "POST", {})
+        self.assertEqual(code, 200)
+        self.assertEqual(value["objects"][0]["label"], "bicycle")
+        self.assertEqual(self.status()["services"][0]["starts"], 1)
+
+    def test_custom_forwarding_and_probe(self):
+        self.spec.update(model="", aliases=[], operations=[
+            {"method": "POST", "path": "/v1/chat/completions", "status": 200, "example": {}}
+        ])
+        self.assertEqual(self.save(), 200)
+        self.assertFalse(json.loads(self.cli("probe", "demo"))["ready"])
+        self.assertEqual(self.status()["reserved"], 0)
+        code, value = self.call("/services/demo/v1/chat/completions", API, "POST", self.request)
+        self.assertEqual(code, 200)
+        self.assertEqual(value["test"]["seen"], self.request)
+        self.assertFalse(value["test"]["auth"] or value["test"]["secret"])
+        self.assertTrue(json.loads(self.cli("probe", "demo"))["ready"])
+
     def test_concurrent_cold_start_passthrough_and_drain(self):
         self.assertEqual(self.save(), 200)
         models = self.call("/v1/models")[1]["data"]

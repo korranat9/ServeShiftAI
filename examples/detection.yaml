@@ -1,0 +1,29 @@
+openapi: 3.0.3
+info:
+  title: Object detection fixture
+  version: 1.0.0
+paths:
+  /detect:
+    post:
+      responses:
+        '200':
+          description: A synthetic detection
+          content:
+            application/json:
+              example:
+                objects:
+                  - label: bicycle
+                    confidence: 0.94
+  /jobs/{id}:
+    get:
+      responses:
+        '200':
+          description: A sample job record
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ready

@@ -1,5 +1,7 @@
 mod api;
 mod chat;
+mod cli;
+mod custom;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -10,11 +12,13 @@ use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
 #[derive(Parser)]
 #[command(version, about = "Local AI service gateway and scheduler")]
 struct Args {
+    #[command(subcommand)]
+    command: Option<cli::Action>,
     #[arg(long, default_value = "serveshiftai.sqlite")]
     db: PathBuf,
     #[arg(long,default_value_t=8484,value_parser=clap::value_parser!(u16).range(1024..))]
     port: u16,
-    /// Simulated resource capacity.
+    /// Additional slot limit across all controllers.
     #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u16).range(1..=128))]
     slots: u16,
     #[arg(long,default_value_t=64,value_parser=clap::value_parser!(u16).range(1..=1024))]
@@ -39,6 +43,9 @@ fn token(name: &str) -> Result<String> {
 async fn main() -> Result<()> {
     let args = Args::parse();
     let admin = token("SERVESHIFTAI_ADMIN_TOKEN")?;
+    if let Some(cmd) = args.command {
+        return cli::run(cmd, args.port, admin).await;
+    }
     let user = token("SERVESHIFTAI_API_TOKEN")?;
     ensure!(admin != user, "use distinct tokens");
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, args.port)).await?;
@@ -65,11 +72,9 @@ async fn main() -> Result<()> {
         args.queue_limit.into(),
         client.clone(),
     )?;
+    scheduler.monitor();
     let router = api::routes(scheduler.clone(), client, admin, user);
-    eprintln!(
-        "ServeShiftAI listening on http://127.0.0.1:{} · simulated resource slots",
-        args.port
-    );
+    eprintln!("ServeShiftAI listening on http://127.0.0.1:{}", args.port);
     let closing = scheduler.clone();
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {

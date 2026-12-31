@@ -1,6 +1,9 @@
 //! Validated configuration and durable, versioned registry updates.
 //! No process launching or network I/O belongs in this crate.
+pub mod contract;
+pub mod resources;
 use anyhow::{Result, ensure};
+use resources::{Budget, Request};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -37,11 +40,15 @@ pub struct Service {
     pub enabled: bool,
     pub aliases: Vec<String>,
     pub model: String,
+    #[serde(default)]
+    pub operations: Vec<contract::Operation>,
     pub backend: Backend,
     /// Mock uses zero. Managed processes must match the local profile.
     pub port: u16,
     pub readiness: String,
     pub slots: u16,
+    #[serde(default)]
+    pub resources: Request,
     pub priority: u8,
     pub concurrency: u16,
     pub queue_ms: u64,
@@ -56,12 +63,9 @@ fn token(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"-_./:".contains(&c))
 }
 
-pub fn validate(
-    services: &[Service],
-    profiles: &Profiles,
-    capacity: u16,
-    listen: u16,
-) -> Result<()> {
+pub fn validate(catalog: &Catalog, profiles: &Profiles, capacity: u16, listen: u16) -> Result<()> {
+    let services = &catalog.services;
+    catalog.budget.validate()?;
     ensure!(services.len() <= MAX_SERVICES, "too many services");
     let mut ids = BTreeSet::new();
     let mut aliases = BTreeSet::new();
@@ -81,6 +85,7 @@ pub fn validate(
         );
     }
     for s in services {
+        catalog.budget.check(&s.resources)?;
         ensure!(
             token(&s.id)
                 && s.id.len() <= 48
@@ -95,9 +100,11 @@ pub fn validate(
             "invalid display name"
         );
         ensure!(
-            token(&s.model) && (1..=16).contains(&s.aliases.len()),
+            (s.operations.is_empty() && token(&s.model) && (1..=16).contains(&s.aliases.len()))
+                || (!s.operations.is_empty() && s.aliases.is_empty()),
             "invalid model or alias count"
         );
+        contract::validate(&s.operations)?;
         for alias in &s.aliases {
             ensure!(
                 token(alias) && aliases.insert(alias),
@@ -144,6 +151,14 @@ pub fn validate(
 pub struct Catalog {
     pub revision: u64,
     pub services: Vec<Service>,
+    #[serde(default)]
+    pub budget: Budget,
+}
+
+#[derive(Deserialize)]
+struct Stored {
+    services: Vec<Service>,
+    budget: Budget,
 }
 
 pub struct Store {
@@ -173,9 +188,17 @@ impl Store {
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        // Revision zero and early previews stored just the list.
+        let (services, budget) = if data.starts_with('[') {
+            (serde_json::from_str(&data)?, Budget::default())
+        } else {
+            let row: Stored = serde_json::from_str(&data)?;
+            (row.services, row.budget)
+        };
         Ok(Catalog {
             revision,
-            services: serde_json::from_str(&data)?,
+            services,
+            budget,
         })
     }
     /// Compare-and-swap the whole registry so aliases never transition independently.
@@ -186,11 +209,13 @@ impl Store {
         capacity: u16,
         listen: u16,
     ) -> Result<u64> {
-        validate(&candidate.services, profiles, capacity, listen)?;
+        validate(candidate, profiles, capacity, listen)?;
         let count = self.db.execute(
             "UPDATE catalog SET revision=revision+1, services=? WHERE singleton=1 AND revision=?",
             rusqlite::params![
-                serde_json::to_string(&candidate.services)?,
+                serde_json::to_string(
+                    &serde_json::json!({"services":candidate.services,"budget":candidate.budget})
+                )?,
                 candidate.revision
             ],
         )?;
