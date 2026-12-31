@@ -166,7 +166,13 @@ pub fn validate(catalog: &Catalog, profiles: &Profiles, capacity: u16, listen: u
             }
         } else if s.protocol == Protocol::Comfy {
             ensure!(
-                s.model.is_empty() && s.aliases.is_empty() && s.concurrency == 1 && s.port != 0,
+                s.model.is_empty()
+                    && s.aliases.is_empty()
+                    && s.concurrency == 1
+                    && s.port != 0
+                    && services
+                        .iter()
+                        .all(|other| other.id == s.id || other.port != s.port),
                 "ComfyUI needs a dedicated single-job server"
             );
         } else {
@@ -254,6 +260,11 @@ impl Store {
         lock.try_lock()
             .map_err(|_| anyhow::anyhow!("registry already in use"))?;
         let db = Connection::open(path)?;
+        // SQLite requires this before the first table. Existing archives keep
+        // their own page layout and must never be rebuilt during startup.
+        if db.query_row("PRAGMA page_count", [], |r| r.get::<_, i64>(0))? == 0 {
+            db.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
+        }
         db.execute_batch("CREATE TABLE IF NOT EXISTS catalog (singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, services TEXT NOT NULL);
             INSERT OR IGNORE INTO catalog VALUES(1,0,'[]');")?;
         Ok(Self { db, _lock: lock })
@@ -308,6 +319,26 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn new_registry_uses_incremental_vacuum_before_creating_tables() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("new.db");
+        let store = Store::open(&path)?;
+        let jobs = jobs::Jobs::open(&path)?;
+        let mode: i64 = store.db.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
+        assert_eq!(mode, 2);
+        jobs.start("wan", "video")?;
+        jobs.finish(
+            "video",
+            "success",
+            Some((&vec![0u8; 512 * 1024], "video/mp4")),
+        )?;
+        let size = path.metadata()?.len();
+        jobs.delete("wan", "video")?;
+        assert!(path.metadata()?.len() < size);
+        Ok(())
+    }
+
     #[test]
     fn concurrent_open_stale_updates_and_recovery() -> Result<()> {
         let folder = tempfile::tempdir()?;

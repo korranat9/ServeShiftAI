@@ -30,7 +30,12 @@ function pushSeries(list, value) {
 }
 
 function recordTelemetry(host) {
-  if (!host) return;
+  if (
+    !host ||
+    (host.sampled_ms && telemetryHistory.lastSample === host.sampled_ms)
+  )
+    return;
+  telemetryHistory.lastSample = host.sampled_ms;
   const ramPct = host.ram_total_mib
     ? (100 * (host.ram_total_mib - host.ram_available_mib)) / host.ram_total_mib
     : 0;
@@ -55,6 +60,7 @@ function recordTelemetry(host) {
 }
 
 function resetTelemetryHistory() {
+  telemetryHistory.lastSample = null;
   telemetryHistory.cpu.length = 0;
   telemetryHistory.ram.length = 0;
   telemetryHistory.gpus.clear();
@@ -181,7 +187,10 @@ function allocationMap(snapshot) {
   const head = node("div", "", "allocHead");
   head.append(
     node("strong", "GPU memory allocation"),
-    node("small", "Reserved by services vs. free headroom"),
+    node(
+      "small",
+      "Bars show service reservations · Free memory is measured on the host",
+    ),
   );
   box.append(head);
   const colorById = new Map();
@@ -198,7 +207,7 @@ function allocationMap(snapshot) {
   for (const [idx, g] of gpus.entries()) {
     const row = node("div", "", "allocRow");
     const total = Math.max(1, g.total_mib);
-    const usedHost = Math.max(0, g.total_mib - g.free_mib);
+    const freeDevice = Math.max(0, Math.min(total, g.free_mib));
     const owners = snapshot.services.filter((s) => s.devices.includes(g.id));
     let reservedSum = 0;
     const segments = [];
@@ -213,23 +222,23 @@ function allocationMap(snapshot) {
         reservedSum += mb;
       }
     }
-    const externalMb = Math.max(0, Math.min(total - reservedSum, usedHost - reservedSum));
-    if (externalMb > 64) {
-      segments.push({ label: "Other / Desktop", mb: externalMb, color: "var(--muted)" });
-      legendItems.set("Other / Desktop", "var(--muted)");
-    }
-    const freeMb = Math.max(0, total - reservedSum - externalMb);
+    const available = snapshot.free.gpus[g.id];
     const label = node("div", "", "allocLabel");
     label.append(
       node("strong", "GPU " + idx),
-      node("small", gib(freeMb) + " free / " + gib(total)),
+      node("small", gib(freeDevice) + " free / " + gib(total)),
     );
+    const meters = node("div", "", "allocMeters");
     const bar = node("div", "", "allocBar");
+    const reservation = gib(reservedSum) + " reserved";
+    const scheduler =
+      available === undefined
+        ? "Outside budget"
+        : gib(available) +
+          (snapshot.free.live ? " schedulable" : " simulated capacity left");
     bar.title =
-      "GPU " +
-      idx +
-      ": " +
-      segments.map((s) => s.label + " " + gib(s.mb)).concat(["Free " + gib(freeMb)]).join(" · ");
+      segments.map((seg) => seg.label + " " + gib(seg.mb)).join(" · ") ||
+      "No reservations";
     for (const seg of segments) {
       const piece = node("i", "");
       piece.style.width = ((seg.mb / total) * 100).toFixed(2) + "%";
@@ -237,7 +246,8 @@ function allocationMap(snapshot) {
       piece.title = seg.label + " · " + gib(seg.mb);
       bar.append(piece);
     }
-    row.append(label, bar);
+    meters.append(bar, node("small", reservation + " · " + scheduler));
+    row.append(label, meters);
     box.append(row);
   }
   const legend = node("div", "", "allocLegend");
@@ -250,7 +260,7 @@ function allocationMap(snapshot) {
   }
   const freeItem = node("span", "", "legendItem");
   const freeDot = node("i", "", "legendFree");
-  freeItem.append(freeDot, "Available VRAM");
+  freeItem.append(freeDot, "Unreserved");
   legend.append(freeItem);
   box.append(legend);
   return box;

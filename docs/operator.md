@@ -97,3 +97,13 @@ in simulation. Existing HTTP services cannot be moved. The scheduler trusts
 estimates and backend behavior. It provides no OS quota, GPU isolation or
 protection against a competing allocation after sampling. See
 [the placement decision](adr/0003-placement.md) for assumptions.
+
+
+## Reading GPU memory
+
+**Free** comes from the most recent device measurement. The allocation bar
+shows configured reservations. **Schedulable** is the capacity remaining
+under live admission rules. An exclusive service can occupy a device even
+when much of its physical memory is still free. Simulation uses the configured
+budget. Presets retain their requested resource amounts when the budget is
+too small. Review the values and available devices before saving.

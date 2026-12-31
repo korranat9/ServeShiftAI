@@ -178,7 +178,7 @@ def main(args):
             t0 = time.monotonic()
             code, mime, wav_bytes = raw_call("/v1/audio/speech", "POST", {
                 "model": "makham-tts",
-                "input": "สวัสดีตอนเช้าครับ วันนี้อากาศสดใสมาก",
+                "input": os.environ.get("SERVESHIFTAI_SPEECH_SAMPLE", "123"),
                 "voice": "female",
                 "response_format": "wav",
                 "speed": 1.0,
@@ -191,7 +191,7 @@ def main(args):
                 assert duration > 0.8, duration
             code, mime, pcm_bytes = raw_call("/v1/audio/speech", "POST", {
                 "model": "makham-tts",
-                "input": "ทดสอบเสียงผู้ชาย",
+                "input": os.environ.get("SERVESHIFTAI_SPEECH_SAMPLE", "123"),
                 "voice": "male",
                 "response_format": "pcm",
                 "speed": 1.1,

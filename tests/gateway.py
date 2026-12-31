@@ -129,14 +129,14 @@ class Gateway(unittest.TestCase):
         self.assertIn("audio/wav", paths["/v1/audio/speech"]["post"]["responses"]["200"]["content"])
         code, mime, body = self.raw_call(
             "/v1/audio/speech", API, "POST",
-            {"model": "demo-chat", "input": "สวัสดี", "voice": "female", "response_format": "wav", "speed": 1.0},
+            {"model": "demo-chat", "input": "123", "voice": "female", "response_format": "wav", "speed": 1.0},
         )
         self.assertEqual(code, 200)
         self.assertEqual(mime, "audio/wav")
         self.assertTrue(body.startswith(b"RIFF") and b"WAVE" in body[:16])
         code, mime, body = self.raw_call(
             "/v1/audio/speech", API, "POST",
-            {"model": "demo-fast", "input": "สวัสดี", "voice": "male", "response_format": "pcm"},
+            {"model": "demo-fast", "input": "123", "voice": "male", "response_format": "pcm"},
         )
         self.assertEqual(code, 200)
         self.assertEqual(mime, "audio/pcm")
@@ -151,6 +151,9 @@ class Gateway(unittest.TestCase):
             {"model": "demo-chat", "image": "http://127.0.0.1/secret.png"},
             {"model": "demo-chat", "image": "file:///etc/passwd"},
             {"model": "demo-chat", "image": "data:text/html;base64,PGgxPg=="},
+            {"model": "demo-chat", "image": sample.replace("image/png", "image/jpeg")},
+            {"model": "demo-chat", "image": "data:image/png;base64,eA=="},
+            {"model": "demo-chat", "image": sample + "==="},
             {"model": "demo-chat", "image": sample, "threshold": 1.5},
             {"model": "demo-chat", "image": sample, "max_detections": 0},
             {"model": "demo-chat", "image": sample, "stream": True},
@@ -170,6 +173,14 @@ class Gateway(unittest.TestCase):
         self.assertEqual(value["seen"]["model"], self.spec["model"])
         self.assertFalse(value["auth"])
         self.assertEqual(value["data"][0]["label"], "bicycle")
+
+    def test_comfy_server_cannot_be_aliased_by_another_service(self):
+        self.spec.update(protocol="comfy", aliases=[], model="", concurrency=1,
+                         backend="http", port=unused_port())
+        self.catalog["services"].append(dict(self.spec, id="other"))
+        self.assertEqual(self.save(), 422)
+        self.catalog["services"].pop()
+        self.assertEqual(self.save(), 200)
 
     def test_custom_comfy_workflow_and_archive_retention(self):
         workflows = {
@@ -196,6 +207,8 @@ class Gateway(unittest.TestCase):
         self.spec.update(backend="process", port=self.upstream, protocol="comfy",
                          aliases=[], model="", concurrency=1, idle_ms=2000)
         self.assertEqual(self.save(), 200)
+        self.assertEqual(self.status()["workflow_names"]["demo"],"Synthetic PNG keyframe")
+        self.assertFalse(self.call("/comfy/demo/workflow")[1]["builtin_wan"])
         root = "/comfy/demo/"
         body = self.call(root + "workflow")[1]
         self.assertEqual(body["workflow"]["format"], "png")

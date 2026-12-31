@@ -52,6 +52,22 @@ const { chromium } = require("playwright-core"),
 
     await page.waitForSelector("#meters progress");
     await page.waitForSelector("#meters .sparkline");
+    const allocation = await page.evaluate(
+      () =>
+        allocationMap({
+          host: { gpus: [{ id: "gpu-a", total_mib: 16384, free_mib: 12288 }] },
+          services: [{ id: "render", devices: ["gpu-a"] }],
+          catalog: {
+            services: [
+              { id: "render", name: "Render", resources: { vram_mib: 8192 } },
+            ],
+          },
+          free: { live: true, gpus: { "gpu-a": 0 } },
+        }).textContent,
+    );
+    assert.match(allocation, /12.0 GiB free/);
+    assert.match(allocation, /8.0 GiB reserved/);
+    assert.match(allocation, /0.0 GiB schedulable/);
     await page.click("#resources");
     await page.click("#detect");
     assert(await page.isChecked("#live"));
@@ -153,6 +169,43 @@ const { chromium } = require("playwright-core"),
     assert(
       !(await page.textContent("#curlText")).includes(process.env.TEST_API),
     );
+    const messages = [
+      { role: "system", content: "Keep this instruction" },
+      { role: "user", content: "first" },
+      { role: "assistant", content: "answer" },
+      { role: "user", content: "follow up" },
+    ];
+    await page.locator("#rawBodyWrap summary").click();
+    await page.fill(
+      "#payload",
+      JSON.stringify({ model: "demo-chat", messages, temperature: 0.2 }),
+    );
+    assert.equal(await page.inputValue("#gChatPrompt"), "follow up");
+    await page.check("#gChatStream");
+    await page.fill("#gChatTokens", "100");
+    await page.fill("#gChatPrompt", "edited");
+    messages.at(-1).content = "edited";
+    assert.deepEqual(JSON.parse(await page.inputValue("#payload")), {
+      model: "demo-chat",
+      messages,
+      temperature: 0.2,
+      stream: true,
+      max_tokens: 100,
+    });
+    messages.at(-1).content = [{ type: "text", text: "structured" }];
+    await page.fill(
+      "#payload",
+      JSON.stringify({ model: "demo-chat", messages }),
+    );
+    assert(await page.isDisabled("#gChatPrompt"));
+    await page.check("#gChatStream");
+    assert.deepEqual(
+      JSON.parse(await page.inputValue("#payload")).messages,
+      messages,
+    );
+    await page.fill("#payload", "{");
+    await page.uncheck("#gChatStream");
+    assert.equal(await page.inputValue("#payload"), "{");
     await page.selectOption("#operation", "2");
     await page.click("#execute");
     await page
@@ -276,7 +329,9 @@ const { chromium } = require("playwright-core"),
     );
     await page.click("#exitApi");
     await page.click("#add");
+    await page.click('#presetButtons button[data-preset="comfy"]');
     await page.click('#presetButtons button[data-preset="speech"]');
+    assert.equal(await page.inputValue("[name=queue_ms]"), "30000");
     assert.equal(await page.inputValue("#interface"), "speech");
     assert.equal(await page.inputValue("[name=backend]"), "http");
     assert.equal(await page.inputValue("[name=aliases]"), "makham-tts");
@@ -290,9 +345,7 @@ const { chromium } = require("playwright-core"),
     await page.waitForSelector("#rows .item:nth-child(4)");
     await page.waitForSelector("#serviceFilter", { state: "visible" });
     await action(2, "API");
-    assert(
-      (await page.textContent("#endpoint")).endsWith("/v1/audio/speech"),
-    );
+    assert((await page.textContent("#endpoint")).endsWith("/v1/audio/speech"));
     await page.waitForSelector("#guidedSpeech", { state: "visible" });
     await page.fill("#gSpeechText", "Hello ServeShiftAI");
     assert.equal(
@@ -300,11 +353,26 @@ const { chromium } = require("playwright-core"),
       "Hello ServeShiftAI",
     );
     await page.click("#exitApi");
-    await action(3, "API");
-    assert(
-      (await page.textContent("#endpoint")).endsWith("/v1/detections"),
+    await page.waitForFunction(
+      () => document.getElementById("gSpeechText").value === "",
     );
+    await action(3, "API");
+    assert((await page.textContent("#endpoint")).endsWith("/v1/detections"));
     await page.waitForSelector("#detectHelper", { state: "visible" });
+    await page.setInputFiles("#detectFile", {
+      name: "wrong.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("test"),
+    });
+    assert.equal(
+      await page.locator("#apiForm").evaluate((el) => el.checkValidity()),
+      false,
+    );
+    await page.click("#resetRequest");
+    assert.equal(
+      await page.locator("#apiForm").evaluate((el) => el.checkValidity()),
+      true,
+    );
     assert(
       await page.evaluate(
         () =>
@@ -312,6 +380,30 @@ const { chromium } = require("playwright-core"),
           document.querySelector(".apiBody").clientWidth,
       ),
     );
+    await page.click("#exitApi");
+    const { keyframe } = require("../examples/video/wan_keyframe.json");
+    await page.route("**/comfy/wan/workflow", (route) =>
+      route.fulfill({
+        json: {
+          builtin_wan: false,
+          workflow: { ...keyframe, name: "Wan 2.2 · Thai narration" },
+          prompt: keyframe.graph,
+        },
+      }),
+    );
+    await page.getByRole("button", { name: "Video", exact: true }).click();
+    await page.fill("#gatewayKey", process.env.TEST_API);
+    await page.click("#authorize");
+    await page.waitForSelector("#workflowFields");
+    await page.fill('#workflowFields [data-node="4"]', "A lighthouse");
+    await page.selectOption('#workflowFields [data-field="width"]', "416");
+    const edited = JSON.parse(await page.inputValue("#payload")).prompt;
+    assert.equal(edited["4"].inputs.text, "A lighthouse");
+    assert.equal(edited["6"].inputs.height, 256);
+    assert.deepEqual(edited["10"], keyframe.graph["10"]);
+    assert(await page.isDisabled('#workflowFields [data-field="height"]'));
+    assert(await page.locator("#payload").evaluate((el) => el.readOnly));
+    assert(await page.isHidden("#studio"));
     await page.click("#exitApi");
     await page.click("#lock");
     await page.waitForSelector("#login");

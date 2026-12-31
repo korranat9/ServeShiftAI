@@ -2,7 +2,16 @@
 
 ## Unreleased
 
+### Fixed
+
+- Preserve chat history and structured inputs when editing guided API parameters. Keep measured VRAM separate from reservations and scheduling capacity.
+- Validate detection payload signatures before admission and enforce the sample detector's pixel limit before decoding.
+- Preserve unrelated archived outputs when a single render exceeds the global byte cap. Report the committed state to subscribers and initialize incremental vacuum for new registries.
+- Require a dedicated ComfyUI port per service. Review configurations that share a port before upgrading.
+
 ### Added
+
+- Dashboard Studio for operator-reviewed ComfyUI graphs, with bounded input controls and linked dimensions.
 
 - Upgraded dashboard UX with inline SVG telemetry sparklines, CPU/RAM/VRAM radial gauges, per-GPU memory allocation map, one-click service presets, auto-slug IDs, common port/readiness dropdowns, GiB/duration quick-picks, catalog import and guided API explorer forms with detection bounding-box overlays.
 - Deterministic single-binary release packaging (`scripts/package.sh`), GitHub Actions CI/release workflows, `systemd` system/user units (`packaging/`), `NOTICE` and automated permissive dependency/license auditing (`scripts/audit_deps.py`).

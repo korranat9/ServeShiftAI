@@ -6,7 +6,9 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::StreamExt;
+use registry::workflows::OutputFormat;
 use registry::{Backend, Protocol};
 use runtime::Lease;
 use serde_json::{Value, json};
@@ -42,13 +44,17 @@ fn valid_image_data_uri(value: &Value) -> bool {
     let Some((prefix, body)) = raw.split_once(";base64,") else {
         return false;
     };
-    matches!(
-        prefix,
-        "data:image/png" | "data:image/jpeg" | "data:image/jpg" | "data:image/webp"
-    ) && !body.is_empty()
-        && body
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'\n' | b'\r'))
+    let format = match prefix {
+        "data:image/png" => OutputFormat::Png,
+        "data:image/jpg" | "data:image/jpeg" => OutputFormat::Jpeg,
+        "data:image/webp" => OutputFormat::Webp,
+        _ => return false,
+    };
+    // Validate transport and signature before requesting a GPU. The detector
+    // owns the full decode, dimensions and image-specific validation.
+    STANDARD
+        .decode(body)
+        .is_ok_and(|bytes| format.matches_magic(&bytes))
 }
 
 fn valid_detection(payload: &Value) -> bool {

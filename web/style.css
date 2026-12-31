@@ -981,11 +981,15 @@ textarea {
 }
 .ringText {
   fill: var(--ink);
-  font: 700 11px/1 system-ui, sans-serif;
+  font:
+    700 11px/1 system-ui,
+    sans-serif;
 }
 .ringSub {
   fill: var(--muted);
-  font: 600 7.5px/1 system-ui, sans-serif;
+  font:
+    600 7.5px/1 system-ui,
+    sans-serif;
   letter-spacing: 0.04em;
 }
 .gpuStats {
@@ -1209,4 +1213,17 @@ input[type="range"] {
   #serviceFilter {
     width: 100%;
   }
+}
+
+#workflowFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
+}
+#workflowFields label:has(textarea) {
+  grid-column: 1 / -1;
+}
+#workflowFields :is(input, select, textarea) {
+  min-width: 0;
+  max-width: 100%;
 }

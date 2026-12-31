@@ -28,7 +28,12 @@ def decode_image(uri):
     raw = base64.b64decode(payload, validate=True)
     if len(raw) > 6 * 1024 * 1024:
         raise ValueError("Decoded image exceeds 6 MiB")
-    with Image.open(io.BytesIO(raw)) as img:
+    expected = uri.split("/", 1)[1].split(";", 1)[0].upper()
+    if expected == "JPG":
+        expected = "JPEG"
+    with Image.open(io.BytesIO(raw), formats=[expected]) as img:
+        if img.width * img.height > Image.MAX_IMAGE_PIXELS:
+            raise ValueError("Image exceeds 16 megapixels")
         img.load()
         return img.convert("RGB")
 
@@ -96,6 +101,8 @@ def main():
             obj = await request.json()
         except Exception:
             return web.json_response({"error": {"message": "Invalid JSON"}}, status=400)
+        if not isinstance(obj, dict):
+            return web.json_response({"error": {"message": "Expected a JSON object"}}, status=400)
         threshold = obj.get("threshold", 0.5)
         max_det = obj.get("max_detections", 50)
         labels = obj.get("labels")
@@ -117,12 +124,12 @@ def main():
             return web.json_response(
                 {"error": {"message": "Invalid detection parameters"}}, status=400
             )
-        try:
-            image = decode_image(obj.get("image"))
-        except Exception as err:
-            return web.json_response({"error": {"message": str(err)}}, status=400)
         allowed = set(labels) if labels is not None else None
         async with lock:
+            try:
+                image = await asyncio.to_thread(decode_image, obj.get("image"))
+            except (OSError, ValueError, Image.DecompressionBombError):
+                return web.json_response({"error": {"message": "Invalid or oversized image"}}, status=400)
             result = await asyncio.to_thread(
                 detect, image, float(threshold), max_det, allowed
             )

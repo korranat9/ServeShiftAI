@@ -3,14 +3,18 @@
 let videoSession, renderTimer, mediaUrl;
 function videoOperations(id) {
   const base = "/comfy/" + id;
+  const custom = Object.hasOwn(snapshot.workflow_names || {}, id);
   return [
     {
       method: "POST",
       path: base + "/prompt",
-      studio: true,
+      studio: !custom,
+      render: true,
       input: {
-        summary: "ComfyUI · Submit the approved workflow",
-        body: { prompt: wanGraph },
+        summary: custom
+          ? snapshot.workflow_names[id]
+          : "ComfyUI · Submit the approved workflow",
+        body: custom ? {} : { prompt: wanGraph },
       },
     },
     {
@@ -55,6 +59,91 @@ function videoOperations(id) {
       },
     },
   ];
+}
+// Keep arbitrary graphs read-only. The server independently enforces all bounds.
+function approvedFields(op) {
+  const box = $("workflowFields");
+  box.oninput = null;
+  box.replaceChildren();
+  box.hidden = !op.workflow?.inputs?.length;
+  if (box.hidden) return;
+  const graph = structuredClone(op.input.body.prompt);
+  const fields = [];
+  const links = op.workflow.links || [];
+  for (const input of op.workflow.inputs) {
+    const { node: key, field, kind, choices } = input;
+    const label = node("label", input.label || key + " · " + field);
+    let control;
+    if (choices?.length) {
+      control = node("select", "");
+      for (const item of choices)
+        control.add(new Option(String(item), String(item)));
+    } else if (kind === "string") {
+      control = node("textarea", "");
+      control.rows = 2;
+      control.required = !!input.non_empty;
+      control.maxLength = input.max_len;
+    } else {
+      control = node("input", "");
+      if (kind === "boolean") control.type = "checkbox";
+      else {
+        control.type = "number";
+        control.min = input.min;
+        control.max = input.max;
+        control.step = kind === "integer" ? input.step || 1 : "any";
+        control.required = true;
+      }
+    }
+    const initial = graph[key].inputs[field];
+    if (kind === "boolean") control.checked = initial;
+    else control.value = initial;
+    control.dataset.field = field;
+    control.dataset.node = key;
+    label.append(control);
+    box.append(label);
+    fields.push({ key, field, kind, control });
+  }
+  function update() {
+    for (const item of fields) {
+      const { key, field, kind, control } = item;
+      graph[key].inputs[field] =
+        kind === "boolean"
+          ? control.checked
+          : kind === "string"
+            ? control.value
+            : Number(control.value);
+    }
+    // Follow unambiguous links, e.g. a width that fixes the allowed height.
+    for (let pass = 0; pass < links.length; pass++) {
+      let changed = false;
+      for (const link of links) {
+        const from = graph[link.from_node].inputs[link.from_field];
+        const to = fields.find(
+          (item) => item.key === link.to_node && item.field === link.to_field,
+        );
+        if (!to) continue;
+        const options =
+          link.kind === "equal"
+            ? [from]
+            : link.pairs.filter(([k]) => k === from).map(([, v]) => v);
+        const target = graph[to.key].inputs;
+        if (options.length === 1) {
+          if (target[to.field] !== options[0]) {
+            changed = true;
+            target[to.field] = options[0];
+            if (to.kind === "boolean") to.control.checked = options[0];
+            else to.control.value = options[0];
+          }
+          to.control.disabled = true;
+        } else to.control.disabled = false;
+      }
+      if (!changed) break;
+    }
+    $("payload").value = JSON.stringify({ prompt: graph }, null, 2);
+    previewRequest();
+  }
+  box.oninput = update;
+  update();
 }
 function setupStudio() {
   const g = structuredClone(wanGraph);
@@ -117,6 +206,9 @@ function closeVideo() {
     $("renderNote").textContent =
       "";
   $("studio").oninput = null;
+  $("workflowFields").oninput = null;
+  $("workflowFields").replaceChildren();
+  $("workflowFields").hidden = true;
 }
 function openVideo() {
   videoSession = new AbortController();
@@ -126,26 +218,25 @@ function openVideo() {
 }
 async function loadWorkflowMeta() {
   const signal = videoSession.signal;
+  const op = operations[0];
+  op.workflowPending = true;
+  if (currentOperation === op) $("execute").disabled = true;
   try {
     const data = await (await videoRequest("workflow", signal)).json();
-    if (signal.aborted || !data.workflow) return;
-    if (data.workflow.name !== "Wan 2.2 · Thai narration") {
-      operations[0].studio = false;
-      operations[0].input.summary = data.workflow.name;
-      operations[0].input.body = { prompt: data.prompt };
-      if (currentOperation === operations[0]) {
-        $("studio").hidden = true;
-        $("rawBodyWrap").hidden = false;
-        $("rawBodyWrap").open = true;
-        $("bodyLabel").hidden = false;
-        $("execute").textContent = "Submit workflow";
-        $("routeSummary").textContent = data.workflow.name;
-        $("payload").value = JSON.stringify({ prompt: data.prompt }, null, 2);
-        previewRequest();
-      }
-    }
+    if (signal.aborted) return;
+    if (!data.workflow || !data.prompt) throw Error();
+    op.workflowPending = false;
+    if (!data.builtin_wan) {
+      op.studio = false;
+      op.workflow = data.workflow;
+      op.input.summary = data.workflow.name;
+      op.input.body = { prompt: data.prompt };
+      if (currentOperation === op) renderOperation();
+    } else if (currentOperation === op) setScheme();
   } catch {
-    /* Fall back to default embedded template. */
+    if (!signal.aborted)
+      $("apiError").textContent =
+        "Could not verify the approved workflow. Authorize again to retry.";
   }
 }
 async function videoRequest(path, signal, body, method) {
@@ -163,7 +254,8 @@ async function videoRequest(path, signal, body, method) {
   return res;
 }
 async function showClip(response, signal) {
-  const type = response.headers.get("content-type")?.split(";")[0] || "video/mp4";
+  const type =
+    response.headers.get("content-type")?.split(";")[0] || "video/mp4";
   const blob = await response.blob();
   if (signal.aborted) return;
   clearClip();
@@ -289,7 +381,7 @@ async function refreshRenders() {
                   undefined,
                   "DELETE",
                 );
-                refreshRenders();
+                if (!signal.aborted) refreshRenders();
               } catch (e) {
                 if (!signal.aborted) $("renderNote").textContent = e.message;
               }

@@ -106,7 +106,7 @@ fn describe(services: &[Service], workflows: &Workflows) -> Value {
                     "voice":{"type":"string","minLength":1,"maxLength":64},
                     "response_format":{"type":"string","enum":["wav","mp3","opus","aac","flac","pcm"],"default":"wav"},
                     "speed":{"type":"number","minimum":0.25,"maximum":4.0,"default":1.0}}},
-                "example":{"model":model,"input":"สวัสดีตอนเช้าครับ","voice":"female","response_format":"wav","speed":1.0}}}},
+                "example":{"model":model,"input":"123","voice":"female","response_format":"wav","speed":1.0}}}},
             "responses":{"200":{"description":"Synthesized audio stream","content":{
                 "audio/wav":{"schema":{"type":"string","format":"binary"}},
                 "audio/mpeg":{"schema":{"type":"string","format":"binary"}},

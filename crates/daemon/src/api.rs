@@ -72,8 +72,29 @@ async fn models(State(a): State<App>) -> Json<Value> {
         .collect();
     Json(json!({"object":"list","data":items}))
 }
-async fn status(State(a): State<App>) -> Json<runtime::Snapshot> {
-    Json(a.scheduler.snapshot())
+#[derive(serde::Serialize)]
+struct AdminStatus {
+    #[serde(flatten)]
+    snapshot: runtime::Snapshot,
+    workflow_names: std::collections::BTreeMap<String, String>,
+}
+async fn status(State(a): State<App>) -> Json<AdminStatus> {
+    let snapshot = a.scheduler.snapshot();
+    let workflow_names = snapshot
+        .catalog
+        .services
+        .iter()
+        .filter(|s| s.protocol == registry::Protocol::Comfy)
+        .filter_map(|s| {
+            a.workflows
+                .get(&s.id)
+                .map(|wf| (s.id.clone(), wf.name.clone()))
+        })
+        .collect();
+    Json(AdminStatus {
+        snapshot,
+        workflow_names,
+    })
 }
 async fn save(
     State(a): State<App>,

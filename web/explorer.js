@@ -8,7 +8,8 @@ let selectedService,
   runController,
   authController,
   audioUrl,
-  detectImageUrl;
+  detectImageUrl,
+  imageReader;
 const SAMPLE_PNG_URI =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const verbHasBody = (method) => ["POST", "PUT", "PATCH"].includes(method);
@@ -57,7 +58,7 @@ function exploreService(spec, video = false) {
                 return [
                   operation("audio/speech", "Synthesize speech", {
                     model: alias,
-                    input: "สวัสดีตอนเช้าครับ",
+                    input: "123",
                     voice: "female",
                     response_format: "wav",
                     speed: 1.0,
@@ -126,10 +127,17 @@ function clearAudio() {
   $("downloadAudio").removeAttribute("href");
   $("audioPreview").hidden = true;
 }
+function cancelImageRead() {
+  imageReader?.abort();
+  imageReader = null;
+  $("detectFile").value = "";
+  $("detectFile").setCustomValidity("");
+}
 function clearDetectCanvas() {
   if (detectImageUrl) URL.revokeObjectURL(detectImageUrl);
   detectImageUrl = null;
   $("detectCanvas").hidden = true;
+  $("detectCanvas").width = 0;
   $("detectBadges").replaceChildren();
 }
 function dataUriToBlobUrl(uri) {
@@ -163,7 +171,10 @@ function drawDetections(dataUri, items = []) {
       "#a84ab8",
       "#d6455d",
     ];
-    const lw = Math.max(2, Math.round(Math.min(canvas.width, canvas.height) / 140));
+    const lw = Math.max(
+      2,
+      Math.round(Math.min(canvas.width, canvas.height) / 140),
+    );
     const fontPx = Math.max(12, Math.round(canvas.width / 38));
     ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
     items.forEach((d, idx) => {
@@ -208,8 +219,15 @@ function resetAuthorization() {
   closeVideo();
   clearAudio();
   clearDetectCanvas();
+  cancelImageRead();
   authController?.abort();
   runController?.abort();
+  runController = null;
+  $("cancelRequest").hidden = true;
+  for (const id of ["resetRequest", "operation", "scheme"])
+    $(id).disabled = false;
+  for (const id of ["gChatPrompt", "gSpeechText", "gEmbedTexts"])
+    $(id).value = "";
   accessKey = "";
   $("upKey").value = $("upUser").value = $("gatewayKey").value = "";
   $("authorizeForm").hidden = false;
@@ -278,72 +296,108 @@ function syncGuidedFromPayload() {
   } catch {
     return;
   }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return;
   const p = currentOperation?.path;
   if (p === "/v1/chat/completions" || p === "/v1/responses") {
-    $("gChatPrompt").value =
-      p === "/v1/responses"
-        ? typeof data.input === "string"
-          ? data.input
-          : ""
-        : data.messages?.[0]?.content || "";
+    const text =
+      p === "/v1/responses" ? data.input : lastUserMessage(data)?.content;
+    const simple = typeof text === "string";
+    $("gChatPrompt").disabled = !simple;
+    $("gChatPrompt").placeholder = simple
+      ? "Enter a message"
+      : "Edit structured input in the JSON body";
+    $("gChatPrompt").value = simple ? text : "";
     $("gChatStream").checked = !!data.stream;
     $("gChatTokens").value =
       (p === "/v1/responses" ? data.max_output_tokens : data.max_tokens) || 256;
   } else if (p === "/v1/audio/speech") {
     $("gSpeechText").value = data.input || "";
-    if ([...$("gSpeechVoice").options].some((o) => o.value === data.voice))
-      $("gSpeechVoice").value = data.voice;
+    $("gSpeechVoice").value = data.voice || "";
     if (data.response_format) $("gSpeechFormat").value = data.response_format;
     $("gSpeechSpeed").value = data.speed ?? 1.0;
     $("gSpeechSpeedVal").textContent =
       Number($("gSpeechSpeed").value).toFixed(2) + "×";
   } else if (p === "/v1/embeddings") {
-    $("gEmbedTexts").value = Array.isArray(data.input)
-      ? data.input.join("\n")
-      : data.input || "";
+    const strings = Array.isArray(data.input) ? data.input : [data.input];
+    const editable = strings.every(
+      (v) => typeof v === "string" && !/[\n\r]/.test(v),
+    );
+    $("gEmbedTexts").disabled = !editable;
+    $("gEmbedTexts").placeholder = editable
+      ? "One text per line"
+      : "Edit structured input in the JSON body";
+    $("gEmbedTexts").value = editable ? strings.join("\n") : "";
     $("gEmbedFormat").value = data.encoding_format || "float";
   } else if (p === "/v1/detections") {
     $("gDetectThresh").value = data.threshold ?? 0.5;
-    $("gDetectThreshVal").textContent = Number($("gDetectThresh").value).toFixed(
-      2,
-    );
+    $("gDetectThreshVal").textContent = Number(
+      $("gDetectThresh").value,
+    ).toFixed(2);
     $("gDetectMax").value = data.max_detections ?? 20;
   }
 }
-function updatePayloadFromGuided() {
+function lastUserMessage(data) {
+  return Array.isArray(data.messages)
+    ? data.messages.findLast((m) => m?.role === "user")
+    : undefined;
+}
+// Patch only the edited field. The JSON editor can hold richer input than the form.
+function updatePayloadFromGuided({ target }) {
   let data;
   try {
-    data = JSON.parse($("payload").value || "{}");
+    data = JSON.parse($("payload").value);
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw Error();
   } catch {
-    data = structuredClone(currentOperation.input?.body || {});
+    $("apiError").textContent =
+      "Fix the JSON request body before editing the form.";
+    return;
   }
-  const p = currentOperation?.path;
-  if (p === "/v1/chat/completions") {
-    data.messages = [{ role: "user", content: $("gChatPrompt").value }];
-    data.stream = $("gChatStream").checked;
-    data.max_tokens = Number($("gChatTokens").value) || 256;
-  } else if (p === "/v1/responses") {
-    data.input = $("gChatPrompt").value;
-    data.stream = $("gChatStream").checked;
-    data.store = false;
-    data.max_output_tokens = Number($("gChatTokens").value) || 256;
-  } else if (p === "/v1/audio/speech") {
-    data.input = $("gSpeechText").value;
-    data.voice = $("gSpeechVoice").value;
-    data.response_format = $("gSpeechFormat").value;
-    data.speed = Number($("gSpeechSpeed").value);
-    $("gSpeechSpeedVal").textContent = data.speed.toFixed(2) + "×";
-  } else if (p === "/v1/embeddings") {
-    const lines = $("gEmbedTexts")
-      .value.split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    data.input = lines.length ? lines : [""];
-    data.encoding_format = $("gEmbedFormat").value;
-  } else if (p === "/v1/detections") {
-    data.threshold = Number($("gDetectThresh").value);
-    $("gDetectThreshVal").textContent = data.threshold.toFixed(2);
-    data.max_detections = Number($("gDetectMax").value) || 20;
+  const responses = currentOperation.path === "/v1/responses";
+  switch (target.id) {
+    case "gChatPrompt":
+      if (responses) data.input = target.value;
+      else {
+        const message = lastUserMessage(data);
+        if (!message || typeof message.content !== "string") return;
+        message.content = target.value;
+      }
+      break;
+    case "gChatStream":
+      data.stream = target.checked;
+      break;
+    case "gChatTokens":
+      data[responses ? "max_output_tokens" : "max_tokens"] =
+        Number(target.value) || 256;
+      break;
+    case "gSpeechText":
+      data.input = target.value;
+      break;
+    case "gSpeechVoice":
+      data.voice = target.value;
+      break;
+    case "gSpeechFormat":
+      data.response_format = target.value;
+      break;
+    case "gSpeechSpeed":
+      data.speed = Number(target.value);
+      $("gSpeechSpeedVal").textContent = data.speed.toFixed(2) + "×";
+      break;
+    case "gEmbedTexts":
+      data.input = target.value
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      break;
+    case "gEmbedFormat":
+      data.encoding_format = target.value;
+      break;
+    case "gDetectThresh":
+      data.threshold = Number(target.value);
+      $("gDetectThreshVal").textContent = data.threshold.toFixed(2);
+      break;
+    case "gDetectMax":
+      data.max_detections = Number(target.value) || 20;
+      break;
   }
   $("payload").value = JSON.stringify(data, null, 2);
   previewRequest();
@@ -409,6 +463,8 @@ function renderOperation() {
   for (const q of input.query || [])
     parameter(q.name, "query", q.required, q.example);
   $("payload").value = JSON.stringify(input.body ?? {}, null, 2);
+  $("payload").readOnly = !!op.render;
+  approvedFields(op);
   const showBody =
     !op.studio &&
     (verbHasBody(op.method) ||
@@ -424,13 +480,30 @@ function renderOperation() {
   $("guidedEmbed").hidden = !isEmbed;
   $("detectHelper").hidden = !isDetect;
   $("rawBodyWrap").hidden = !showBody;
-  $("rawBodyWrap").open = showBody && !hasGuided;
+  $("rawBodyWrap").open =
+    showBody && !hasGuided && !op.workflow?.inputs?.length;
   $("bodyLabel").hidden = !showBody;
-  $("detectFile").value = "";
+  cancelImageRead();
+  for (const container of [
+    "guidedChat",
+    "guidedSpeech",
+    "guidedEmbed",
+    "detectHelper",
+    "studio",
+  ]) {
+    const section = $(container);
+    const visible = container === "studio" ? !!op.studio : !section.hidden;
+    for (const input of section.querySelectorAll("input,textarea,select"))
+      input.disabled = !visible;
+  }
   clearAudio();
   clearDetectCanvas();
   $("studio").hidden = !op.studio;
-  $("execute").textContent = op.studio ? "Generate video" : "Try it out";
+  $("execute").textContent = op.studio
+    ? "Generate video"
+    : op.render
+      ? "Submit workflow"
+      : "Try it out";
   if (op.studio) setupStudio();
   if (hasGuided) syncGuidedFromPayload();
   $("responseExample").hidden = op.example === undefined;
@@ -458,7 +531,10 @@ function setScheme() {
     kind === "unsupported"
       ? "This security requirement cannot be forwarded. Choose a supported scheme."
       : "Sent only to the selected service when you execute. The upstream verifies this credential.";
-  $("execute").disabled = !selectedService.enabled || kind === "unsupported";
+  $("execute").disabled =
+    !selectedService.enabled ||
+    kind === "unsupported" ||
+    !!currentOperation.workflowPending;
   previewRequest();
 }
 $("scheme").onchange = setScheme;
@@ -541,23 +617,46 @@ function upstreamHeaders() {
 }
 $("detectFile").onchange = () => {
   const file = $("detectFile").files[0];
-  if (!file) return;
-  $("apiError").textContent = "";
-  if (file.size > 6 * 1024 * 1024) {
-    $("apiError").textContent = "Image exceeds 6 MiB base64 payload budget.";
-    $("detectFile").value = "";
+  if (!file) {
+    cancelImageRead();
     return;
   }
-  const reader = new FileReader();
+  $("apiError").textContent = "";
+  imageReader?.abort();
+  imageReader = null;
+  clearDetectCanvas();
+  function fail(message) {
+    $("apiError").textContent = message;
+    $("detectFile").setCustomValidity(message);
+  }
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type))
+    return fail("Select a PNG, JPEG or WebP image.");
+  if (file.size > 6 * 1024 * 1024)
+    return fail("Select an image smaller than 6 MiB.");
+  $("detectFile").setCustomValidity("Wait for image loading to finish.");
+  const reader = (imageReader = new FileReader());
+  reader.onerror = () => {
+    if (imageReader === reader)
+      fail("Could not read the image. Select another file.");
+  };
   reader.onload = () => {
+    if (reader !== imageReader) return;
+    imageReader = null;
     try {
       const data = JSON.parse($("payload").value || "{}");
       data.image = reader.result;
-      $("payload").value = JSON.stringify(data, null, 2);
+      const text = JSON.stringify(data, null, 2);
+      if (new Blob([text]).size > 8 * 1024 * 1024) {
+        return fail(
+          "The encoded request exceeds 8 MiB. Select a smaller image.",
+        );
+      }
+      $("detectFile").setCustomValidity("");
+      $("payload").value = text;
       drawDetections(reader.result, []);
       previewRequest();
     } catch {
-      $("apiError").textContent = "Check the JSON request body first.";
+      fail("Check the JSON request body and reselect the file.");
     }
   };
   reader.readAsDataURL(file);
@@ -565,6 +664,10 @@ $("detectFile").onchange = () => {
 $("apiForm").onsubmit = async (event) => {
   event.preventDefault();
   $("apiError").textContent = "";
+  if (currentOperation.workflowPending) {
+    $("apiError").textContent = "Wait for the approved workflow.";
+    return;
+  }
   if (!accessKey) {
     $("gatewayKey").focus();
     $("apiError").textContent = "Authorize with the inference token first.";
@@ -576,6 +679,7 @@ $("apiForm").onsubmit = async (event) => {
   let code = "Waiting",
     timer;
   function timing() {
+    if (runController !== request) return;
     $("responseStatus").textContent =
       code + " · " + Math.round(performance.now() - start) + " ms";
   }
@@ -667,10 +771,12 @@ $("apiForm").onsubmit = async (event) => {
           await reader.cancel();
           break;
         }
+        if (request.signal.aborted) return;
         if (type === "text/event-stream") $("responseBody").textContent = raw;
       }
+    if (request.signal.aborted) return;
     raw += decoder.decode();
-    if (res.ok && currentOperation.studio && !request.signal.aborted) {
+    if (res.ok && currentOperation.render && !request.signal.aborted) {
       refreshRenders();
       $("renders").scrollIntoView({ block: "nearest" });
     }

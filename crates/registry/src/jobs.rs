@@ -80,17 +80,6 @@ impl Jobs {
         retention.validate()?;
         let db = Connection::open(path)?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
-        let exists: bool = db
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='renders'",
-                [],
-                |_| Ok(true),
-            )
-            .optional()?
-            .unwrap_or(false);
-        if !exists {
-            let _ = db.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;");
-        }
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS renders (
             id TEXT PRIMARY KEY, service TEXT NOT NULL, state TEXT NOT NULL,
@@ -132,7 +121,16 @@ impl Jobs {
         Ok(())
     }
 
-    pub fn finish(&self, id: &str, state: &str, media: Option<(&[u8], &str)>) -> Result<()> {
+    /// Return the state committed to the archive for the terminal event.
+    pub fn finish(&self, id: &str, state: &str, media: Option<(&[u8], &str)>) -> Result<String> {
+        // A single oversized output cannot fit even in an empty archive.
+        // Avoid writing its blob or expiring previously retained media.
+        let (state, media) =
+            if media.is_some_and(|(bytes, _)| bytes.len() as u64 > self.retention.max_bytes) {
+                ("expired", None)
+            } else {
+                (state, media)
+            };
         let db = self.db.lock().expect("jobs");
         let pruned = {
             let tx = db.unchecked_transaction()?;
@@ -164,7 +162,7 @@ impl Jobs {
         if pruned > 0 {
             let _ = db.execute_batch("PRAGMA incremental_vacuum;");
         }
-        Ok(())
+        Ok(state.to_owned())
     }
 
     pub fn list(&self, service: &str, id: Option<&str>) -> Result<Vec<Job>> {
@@ -332,6 +330,32 @@ mod tests {
             db.media("a", "one")?.unwrap(),
             (b"data".to_vec(), "video/mp4".to_string())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_result_does_not_displace_other_services() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let db = Jobs::open_with_retention(
+            &temp.path().join("store.sqlite"),
+            Retention {
+                max_jobs_per_service: 3,
+                max_bytes: 8,
+            },
+        )?;
+        db.start("still", "first")?;
+        assert_eq!(
+            db.finish("first", "success", Some((b"12345678", "image/png")))?,
+            "success"
+        );
+        db.start("video", "second")?;
+        assert_eq!(
+            db.finish("second", "success", Some((b"123456789", "video/mp4")))?,
+            "expired"
+        );
+        assert_eq!(db.list("video", Some("second"))?[0].state, "expired");
+        assert!(db.media("video", "second")?.is_none());
+        assert_eq!(db.media("still", "first")?.unwrap().0, b"12345678");
         Ok(())
     }
 

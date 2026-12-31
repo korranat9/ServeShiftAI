@@ -92,7 +92,6 @@ async fn main() -> Result<()> {
         args.queue_limit.into(),
         client.clone(),
     )?;
-    scheduler.monitor();
     let jobs = Jobs::open_with_retention(
         &args.db,
         Retention {
@@ -100,6 +99,7 @@ async fn main() -> Result<()> {
             max_bytes: args.archive_max_mib * 1024 * 1024,
         },
     )?;
+    scheduler.monitor();
     let router = api::routes(scheduler.clone(), client, admin, user, jobs, workflows);
     eprintln!("ServeShiftAI listening on http://127.0.0.1:{}", args.port);
     let closing = scheduler.clone();

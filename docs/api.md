@@ -36,11 +36,18 @@ input types, dimensions and encodings. Speech accepts a nonempty `input` string
 Detections accepts an inline base64 `image` data URI (`image/png`, `image/jpeg`
 or `image/webp`) within the 8 MiB request body limit, optional `threshold`
 (`0.0`–`1.0`), `max_detections` (`1`–`500`) and `labels` filter strings. Remote
-URLs and file paths are rejected before admission. An alias on the wrong
+URLs, file paths, malformed base64 and mismatched PNG, JPEG or WebP signatures
+are rejected before admission. Full decoding and pixel limits belong to the
+backend. An alias on the wrong
 endpoint returns 404 before admission. Multipart file upload is outside this
 subset. Disable client-side retries when testing non-idempotent work.
 
 ### ComfyUI
+
+Use a dedicated port for each ComfyUI service. The administrator status
+includes `workflow_names` for services with operator-provided graphs.
+The workflow endpoint returns `builtin_wan` and the `workflow.inputs` and
+`workflow.links` constraints alongside the approved prompt.
 
 Prefix the following paths with `/comfy/{service}`. All use inference bearer
 auth, including the WebSocket handshake. History, deletion and downloads require
@@ -64,11 +71,12 @@ and `--archive-max-mib` (default 512 MiB total media) bound SQLite retention.
 
 A running entry may have a `progress` object with `value` and `max`. Terminal
 states are `success`, `error`, `narration_error` (or workflow-declared node
-codes), `rejected`, `interrupted`, `expired` or `missing_output`. Only `success`
+codes), `rejected`, `interrupted`, `expired`, `storage_error`, or `missing_output`. Only `success`
 sets `status.completed`. When total archived media exceeds `--archive-max-mib`,
 the oldest terminal outputs are cleared and marked `expired`. When terminal jobs
 for a service exceed `--archive-max-jobs`, the oldest terminal rows are removed.
-Running jobs are never pruned. After connection loss consult history before
+An output too large to fit by itself becomes `expired` without evicting
+other media to make space. Running jobs are never pruned. After connection loss consult history before
 submitting again. See the [graph contract](video.md) and [ADR 0006](adr/0006-media-protocols-and-workflow-retention.md).
 
 

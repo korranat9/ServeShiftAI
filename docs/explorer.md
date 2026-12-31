@@ -16,7 +16,7 @@ has no inference route. **Test** checks readiness without launching the engine.
 **OpenAPI JSON** downloads an OpenAPI 3.0.3 description for the selected service.
 The document contains the current origin and gateway paths. For all enabled
 services use the inference token on `GET /openapi.json`. Model discovery lists
-enabled chat aliases across the gateway. Select **Chat** for a simpler single
+enabled model aliases across the gateway. Select **Chat** for a simpler single
 prompt. Use **API** for custom parameters, JSON or streaming.
 
 | Default demo URL | Method | Purpose |
@@ -64,3 +64,22 @@ supported alternative. Query fields are simple scalar values. The exporter
 describes published routes and examples, without replaying arbitrary upstream
 URLs, callbacks or untrusted schema extensions. Re-import an older specification
 to pick up input metadata. Review each granted method before saving.
+
+
+## Guided requests
+
+For chat, edit the last user message in the form. Use JSON for structured
+content and Responses input arrays. Changing the stream flag or token limit
+preserves the rest of the payload. Invalid JSON needs correction before the
+form can update it.
+
+Choose **Studio** for an operator-approved ComfyUI graph or **Video** for
+the built-in Wan workflow. Authorize to load the approved graph. Studio
+renders editable fields from the workflow specification. A unique linked
+value such as keyframe height follows its controlling field automatically.
+The JSON preview is read-only. Use **Recent renders** to retrieve an image
+or clip after the engine unloads.
+
+The speech example reads digits by default. Enter a sentence in the language
+supported by your engine. For the optional physical smoke test or benchmark,
+set `SERVESHIFTAI_SPEECH_SAMPLE` to a short local phrase before running it.

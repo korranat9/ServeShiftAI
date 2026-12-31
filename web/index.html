@@ -216,6 +216,7 @@
           <a id="downloadClip" hidden>Download MP4</a>
         </section>
         <form id="apiForm">
+          <div id="workflowFields" class="guidedBox" hidden></div>
           <div id="studio" hidden>
             <label
               >Scene description<textarea
@@ -330,7 +331,7 @@
                   id="gSpeechSpeed"
                   type="range"
                   min="0.25"
-                  max="2"
+                  max="4"
                   step="0.05"
                   value="1"
               /></label>
@@ -365,8 +366,8 @@
                 >Confidence · <span id="gDetectThreshVal">0.50</span><input
                   id="gDetectThresh"
                   type="range"
-                  min="0.05"
-                  max="0.95"
+                  min="0"
+                  max="1"
                   step="0.05"
                   value="0.5"
               /></label>
@@ -488,6 +489,7 @@
                 Mock demo
               </button>
             </div>
+            <small id="presetNote" role="status"></small>
           </div>
           <fieldset>
             <legend>Identity</legend>

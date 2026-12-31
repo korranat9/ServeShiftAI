@@ -598,6 +598,7 @@ impl Workflow {
             "content_type": self.output.format.mime(),
             "max_mib": self.output.max_mib,
             "inputs": self.inputs,
+            "links": self.links,
         })
     }
 }

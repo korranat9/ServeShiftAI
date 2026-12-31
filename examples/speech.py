@@ -65,6 +65,8 @@ def main():
             obj = await request.json()
         except Exception:
             return web.json_response({"error": {"message": "Invalid JSON"}}, status=400)
+        if not isinstance(obj, dict):
+            return web.json_response({"error": {"message": "Expected a JSON object"}}, status=400)
         text = obj.get("input")
         voice = obj.get("voice", "female")
         fmt = obj.get("response_format", "wav")
@@ -72,7 +74,7 @@ def main():
         if (
             not isinstance(text, str)
             or not 0 < len(text.strip()) <= 500
-            or voice not in voices
+            or not isinstance(voice, str) or voice not in voices
             or fmt not in ("wav", "pcm")
             or not isinstance(speed, (int, float))
             or isinstance(speed, bool)

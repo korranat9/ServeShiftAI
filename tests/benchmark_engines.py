@@ -146,8 +146,8 @@ def main(args):
                  {"model": "rtdetr-r18vd", "image": sample_png_uri(256), "threshold": 0.5},
                  20),
                 ("speech_makham_cpu", p_tts, "/v1/audio/speech",
-                 {"model": "makham-tts", "input": "สวัสดีตอนเช้าครับ", "voice": "female", "response_format": "wav"},
-                 {"model": "makham-tts", "input": "สวัสดีตอนเช้าครับ", "voice": "female", "response_format": "wav"},
+                 {"model": "makham-tts", "input": os.environ.get("SERVESHIFTAI_SPEECH_SAMPLE", "123"), "voice": "female", "response_format": "wav"},
+                 {"model": "makham-tts", "input": os.environ.get("SERVESHIFTAI_SPEECH_SAMPLE", "123"), "voice": "female", "response_format": "wav"},
                  10),
             ]
             results = {}

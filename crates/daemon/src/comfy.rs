@@ -83,7 +83,8 @@ async fn workflow(
 ) -> Result<Json<Value>, Problem> {
     port(&app, &service)?;
     let wf = workflow_for(&app, &service);
-    Ok(Json(json!({"prompt": wf.graph, "workflow": wf.summary()})))
+    Ok(Json(json!({"prompt": wf.graph, "workflow": wf.summary(),
+        "builtin_wan": !app.workflows.contains_key(&service)})))
 }
 async fn prompt(
     State(app): State<App>,
@@ -145,21 +146,27 @@ async fn prompt(
         let _ = socket.await;
         app.progress.0.lock().expect("progress").remove(&id);
         let key = id.clone();
-        let final_state = state.clone();
-        if db(&app, move |j| {
+        let persisted = db(&app, move |j| {
             j.finish(
                 &key,
-                &final_state,
+                &state,
                 media
                     .as_ref()
                     .map(|(bytes, mime)| (bytes.as_slice(), *mime)),
             )
         })
-        .await
-        .is_err()
-        {
-            eprintln!("Unable to persist render result");
-        }
+        .await;
+        let state = match persisted {
+            Ok(state) => state,
+            Err(_) => {
+                eprintln!("Unable to persist render result");
+                let key = id.clone();
+                // A smaller metadata-only update can still succeed on a full volume.
+                db(&app, move |j| j.finish(&key, "storage_error", None))
+                    .await
+                    .unwrap_or_else(|_| "storage_error".into())
+            }
+        };
         let _ = app.events.send((
             service,
             json!({"type":"executing","data":{"node":null,"prompt_id":id,"state":state}}),

@@ -88,6 +88,7 @@ function pickUnusedPort(preferred) {
   const used = new Set(
     (draft?.services || []).map((s) => s.port).filter(Boolean),
   );
+  for (const port of Object.values(snapshot.profiles)) used.add(port);
   if (location.port) used.add(Number(location.port));
   let port = preferred;
   while (used.has(port) && port < 65500) port++;
@@ -195,8 +196,16 @@ function render(s) {
   $("updated").textContent = "Updated " + new Date().toLocaleTimeString();
   monitor(s);
   logActivity(s);
+  const nonIdleCount = specs.filter((x) => !x.idle).length;
+  if (nonIdleCount < 3) $("serviceFilter").value = "";
   const filter = ($("serviceFilter").value || "").trim().toLowerCase();
-  const key = JSON.stringify([s.catalog, s.services, s.capacity, filter]);
+  const key = JSON.stringify([
+    s.catalog,
+    s.services,
+    s.capacity,
+    s.workflow_names,
+    filter,
+  ]);
   if (previous !== key) {
     previous = key;
     $("mode").textContent = s.catalog.budget.live ? "Live" : "Simulated";
@@ -216,7 +225,6 @@ function render(s) {
     $("limit").textContent =
       s.services.reduce((n, x) => n + x.starts, 0) + " starts across services";
     $("revision").textContent = "Revision " + s.catalog.revision;
-    const nonIdleCount = specs.filter((x) => !x.idle).length;
     $("serviceFilter").hidden = nonIdleCount < 3;
     const idleRows = [];
     const rows = specs
@@ -304,7 +312,14 @@ function render(s) {
         } else {
           actions.append(button("API", () => exploreService(spec)));
           if (spec.enabled && spec.protocol === "comfy")
-            actions.append(button("Video", () => exploreService(spec, true)));
+            actions.append(
+              button(
+                Object.hasOwn(s.workflow_names || {}, spec.id)
+                  ? "Studio"
+                  : "Video",
+                () => exploreService(spec, true),
+              ),
+            );
           if (
             spec.enabled &&
             spec.aliases.length &&
@@ -347,7 +362,9 @@ function render(s) {
                   spec.operations.length +
                   " routes"
                 : spec.protocol === "comfy"
-                  ? "ComfyUI · approved workflow"
+                  ? Object.hasOwn(s.workflow_names || {}, spec.id)
+                    ? s.workflow_names[spec.id]
+                    : "ComfyUI · Wan video"
                   : spec.aliases.join(", "),
           ),
         );
@@ -385,7 +402,8 @@ function render(s) {
         ].filter(Boolean);
         if (pills.length) {
           const chipBar = node("div", "", "metaChips");
-          for (const text of pills) chipBar.append(node("span", text, "metaChip"));
+          for (const text of pills)
+            chipBar.append(node("span", text, "metaChip"));
           if (state.devices.length)
             chipBar.append(
               node(
@@ -567,7 +585,8 @@ function updateHints() {
   $("vramHint").textContent =
     Number($("count").value) > 0 ? fmtGib($("vram").value) : "CPU only";
   $("idleHint").textContent = fmtDuration(field("idle_ms").value);
-  $("idHint").hidden = !!editing || idTouched || field("backend").value === "process";
+  $("idHint").hidden =
+    !!editing || idTouched || field("backend").value === "process";
   $("modelHint").hidden = !!editing || modelTouched;
   $("advSummary").textContent =
     "Priority " +
@@ -711,7 +730,15 @@ function applyPreset(name) {
   if (!p) return;
   const maxGpus = Object.keys(draft.budget.gpus).length;
   const maxVram = Math.max(0, ...Object.values(draft.budget.gpus));
-  const gpuCount = Math.min(p.count, maxGpus);
+  const gpuCount = p.count;
+  const exceeded =
+    p.count > maxGpus ||
+    p.vram > maxVram ||
+    p.cpu > draft.budget.cpu_threads ||
+    p.ram > draft.budget.ram_mib;
+  $("presetNote").textContent = exceeded
+    ? "This preset exceeds the current budget. Review CPU, RAM and GPU requirements before saving."
+    : "";
   $("interface").value = p.iface;
   interfaceChanged(true);
   field("backend").value = p.backend;
@@ -723,11 +750,12 @@ function applyPreset(name) {
     uniqueId = p.id + "-" + suffix++;
   field("id").value = uniqueId;
   idTouched = false;
-  modelTouched = false;
+  modelTouched = !!p.model;
   if (p.aliases !== undefined) {
     let alias = p.aliases;
-    if (alias && draft.services.some((s) => s.aliases.includes(alias)))
-      alias = alias + "-" + suffix;
+    let number = 2;
+    while (alias && draft.services.some((s) => s.aliases.includes(alias)))
+      alias = p.aliases + "-" + number++;
     field("aliases").value = alias;
   }
   if (p.model !== undefined) field("model").value = p.model;
@@ -735,12 +763,14 @@ function applyPreset(name) {
   field("readiness").value = p.readiness;
   field("idle_ms").value = p.idle_ms;
   field("startup_ms").value = p.startup_ms;
-  if (p.queue_ms) field("queue_ms").value = p.queue_ms;
-  if (p.concurrency) field("concurrency").value = p.concurrency;
-  $("cpu").value = Math.min(p.cpu, draft.budget.cpu_threads);
-  $("ram").value = Math.min(p.ram, draft.budget.ram_mib);
+  field("queue_ms").value = p.queue_ms ?? 30000;
+  field("concurrency").value = p.concurrency ?? 1;
+  for (const device of $("devices").querySelectorAll("input"))
+    device.checked = false;
+  $("cpu").value = p.cpu;
+  $("ram").value = p.ram;
   $("count").value = gpuCount;
-  $("vram").value = gpuCount ? Math.min(p.vram, maxVram) : 0;
+  $("vram").value = p.vram;
   $("exclusive").checked = !!p.exclusive;
   gpuFields();
   apiFields();
@@ -755,18 +785,17 @@ $("presetButtons").onclick = (e) => {
 $("ramPicks").onclick = (e) => {
   const btn = e.target.closest("button[data-ram]");
   if (!btn) return;
-  $("ram").value = Math.min(Number(btn.dataset.ram), draft.budget.ram_mib);
+  $("ram").value = Number(btn.dataset.ram);
   updateHints();
 };
 $("vramPicks").onclick = (e) => {
   const btn = e.target.closest("button[data-vram]");
   if (!btn) return;
-  const maxVram = Math.max(0, ...Object.values(draft.budget.gpus));
-  if (Number($("count").value) === 0 && Object.keys(draft.budget.gpus).length) {
+  if (Number($("count").value) === 0) {
     $("count").value = 1;
     gpuFields();
   }
-  $("vram").value = Math.min(Number(btn.dataset.vram), maxVram);
+  $("vram").value = Number(btn.dataset.vram);
   updateHints();
 };
 $("idlePicks").onclick = (e) => {
@@ -822,8 +851,7 @@ function controller() {
     field("id").value = id;
     port.value = snapshot.profiles[id] || 0;
     $("profile").value = id;
-    if (!editing && !field("name").value.trim() && id)
-      field("name").value = id;
+    if (!editing && !field("name").value.trim() && id) field("name").value = id;
   }
   const idle = $("interface").value === "idle";
   port.disabled = kind === "mock" || idle;
@@ -866,6 +894,7 @@ function openForm(service) {
   idTouched = !!editing;
   modelTouched = !!editing;
   form.reset();
+  $("presetNote").textContent = "";
   $("presetBar").hidden = !!editing;
   for (const btn of $("presetButtons").querySelectorAll("button"))
     btn.classList.remove("selected");
@@ -1079,7 +1108,16 @@ function monitor({ host: h, free: f }) {
     return;
   }
   recordTelemetry(h);
-  function hostCard(title, value, percent, ringLabel, subtitle, detail, series, secondary) {
+  function hostCard(
+    title,
+    value,
+    percent,
+    ringLabel,
+    subtitle,
+    detail,
+    series,
+    secondary,
+  ) {
     const card = node("div", "", "gaugeCard");
     const line = node("div", "", "capline");
     line.append(node("strong", title), node("b", value));
