@@ -1,4 +1,4 @@
-//! Bounded ComfyUI API. Only the reviewed graph can run on the dedicated worker.
+//! Bounded ComfyUI API. Only operator-reviewed workflows can run on the dedicated worker.
 use crate::api::{App, Problem};
 use axum::{
     Json, Router,
@@ -8,7 +8,11 @@ use axum::{
     routing::{get, post},
 };
 use futures_util::StreamExt;
-use registry::{Protocol, jobs::Jobs};
+use registry::{
+    Protocol,
+    jobs::{DeleteResult, Jobs},
+    workflows::{Workflow, ext_for_mime},
+};
 use runtime::Lease;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,7 +28,7 @@ pub fn routes() -> Router<App> {
         .route("/comfy/{service}/prompt", post(prompt))
         .route("/comfy/{service}/queue", get(queue))
         .route("/comfy/{service}/history", get(history))
-        .route("/comfy/{service}/history/{id}", get(one))
+        .route("/comfy/{service}/history/{id}", get(one).delete(remove))
         .route("/comfy/{service}/view", get(view))
         .route("/comfy/{service}/interrupt", post(interrupt))
         .route("/comfy/{service}/ws", get(events))
@@ -35,51 +39,15 @@ pub fn template() -> Value {
         .expect("embedded workflow")
 }
 
-fn validate(graph: &Value) -> bool {
-    let mut expected = template();
-    for (node, key) in [
-        ("4", "text"),
-        ("5", "text"),
-        ("6", "width"),
-        ("6", "height"),
-        ("6", "length"),
-        ("8", "seed"),
-        ("8", "steps"),
-        ("10", "text"),
-        ("10", "voice"),
-        ("10", "frames"),
-    ] {
-        expected[node]["inputs"][key] = graph[node]["inputs"][key].clone();
-    }
-    let latent = &graph["6"]["inputs"];
-    let sampler = &graph["8"]["inputs"];
-    let speech = &graph["10"]["inputs"];
-    let text = |v: &Value, max| {
-        v.as_str()
-            .is_some_and(|s| s.chars().count() <= max && !s.contains('\0'))
-    };
-    expected == *graph
-        && text(&graph["4"]["inputs"]["text"], 2000)
-        && graph["4"]["inputs"]["text"]
-            .as_str()
-            .is_some_and(|s| !s.trim().is_empty())
-        && text(&graph["5"]["inputs"]["text"], 1000)
-        && text(&speech["text"], 120)
-        && matches!(speech["voice"].as_str(), Some("male" | "female"))
-        && speech["frames"] == latent["length"]
-        && matches!(
-            (latent["width"].as_u64(), latent["height"].as_u64()),
-            (Some(416), Some(256)) | (Some(640), Some(352)) | (Some(768), Some(448))
-        )
-        && latent["length"]
-            .as_u64()
-            .is_some_and(|n| (17..=121).contains(&n) && n % 4 == 1)
-        && sampler["steps"]
-            .as_u64()
-            .is_some_and(|n| (4..=40).contains(&n))
-        && sampler["seed"]
-            .as_u64()
-            .is_some_and(|n| n <= 9_007_199_254_740_991)
+pub fn builtin_wan() -> Workflow {
+    Workflow::builtin_wan(template())
+}
+
+pub fn workflow_for(app: &App, service: &str) -> Workflow {
+    app.workflows
+        .get(service)
+        .cloned()
+        .unwrap_or_else(builtin_wan)
 }
 
 fn port(app: &App, service: &str) -> Result<u16, Problem> {
@@ -114,14 +82,16 @@ async fn workflow(
     Path(service): Path<String>,
 ) -> Result<Json<Value>, Problem> {
     port(&app, &service)?;
-    Ok(Json(json!({"prompt":template()})))
+    let wf = workflow_for(&app, &service);
+    Ok(Json(json!({"prompt": wf.graph, "workflow": wf.summary()})))
 }
 async fn prompt(
     State(app): State<App>,
     Path(service): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, Problem> {
-    if !validate(&body["prompt"]) {
+    let wf = workflow_for(&app, &service);
+    if !wf.validate_graph(&body["prompt"]) {
         return Err(Problem(
             StatusCode::UNPROCESSABLE_ENTITY,
             "unapproved_workflow",
@@ -166,18 +136,27 @@ async fn prompt(
             )),
             _ => Err(Problem(StatusCode::BAD_GATEWAY, "comfy_submission_failed")),
         });
-        let (state, video) = if rejected {
-            ("rejected", None)
+        let (state, media) = if rejected {
+            ("rejected".to_string(), None)
         } else {
-            watch(&app, &lease, &root, &id).await
+            watch(&app, &lease, &wf, &root, &id).await
         };
         socket.abort();
         let _ = socket.await;
         app.progress.0.lock().expect("progress").remove(&id);
         let key = id.clone();
-        if db(&app, move |j| j.finish(&key, state, video.as_deref()))
-            .await
-            .is_err()
+        let final_state = state.clone();
+        if db(&app, move |j| {
+            j.finish(
+                &key,
+                &final_state,
+                media
+                    .as_ref()
+                    .map(|(bytes, mime)| (bytes.as_slice(), *mime)),
+            )
+        })
+        .await
+        .is_err()
         {
             eprintln!("Unable to persist render result");
         }
@@ -220,7 +199,13 @@ async fn progress(app: App, service: String, id: String, port: u16) {
     }
 }
 
-async fn watch(app: &App, lease: &Lease, root: &str, id: &str) -> (&'static str, Option<Vec<u8>>) {
+async fn watch(
+    app: &App,
+    lease: &Lease,
+    wf: &Workflow,
+    root: &str,
+    id: &str,
+) -> (String, Option<(Vec<u8>, &'static str)>) {
     let mut absent = 0;
     loop {
         sleep(Duration::from_millis(800)).await;
@@ -231,7 +216,7 @@ async fn watch(app: &App, lease: &Lease, root: &str, id: &str) -> (&'static str,
             .iter()
             .any(|s| s.id == lease.service.id && s.state == runtime::State::Error)
         {
-            return ("interrupted", None);
+            return ("interrupted".into(), None);
         }
         let get = async |path: String| {
             app.client
@@ -257,24 +242,37 @@ async fn watch(app: &App, lease: &Lease, root: &str, id: &str) -> (&'static str,
                 if let Some(messages) = job["status"]["messages"].as_array() {
                     for msg in messages {
                         if msg[0] == "execution_interrupted" {
-                            return ("interrupted", None);
+                            return ("interrupted".into(), None);
                         }
-                        if msg[1]["node_type"] == "ServeShiftNarration" {
-                            return ("narration_error", None);
+                        if let Some(node_type) = msg[1]["node_type"].as_str()
+                            && let Some(code) = wf.error_nodes.get(node_type)
+                        {
+                            return (code.clone(), None);
                         }
                     }
                 }
-                return ("error", None);
+                return ("error".into(), None);
             }
-            let Some(file) = job["outputs"]["12"]
-                .as_object()
-                .and_then(|o| o.values().find_map(|v| v[0]["filename"].as_str()))
+            let Some((file, subfolder)) =
+                job["outputs"][&wf.output.node].as_object().and_then(|o| {
+                    o.values().find_map(|v| {
+                        let entry = v.as_array()?.first()?;
+                        let name = entry["filename"].as_str()?;
+                        let sub = entry["subfolder"].as_str();
+                        Some((name, sub))
+                    })
+                })
             else {
-                return ("missing_output", None);
+                return ("missing_output".into(), None);
             };
-            return match download(app, root, file).await {
-                Some(video) => ("success", Some(video)),
-                None => ("missing_output", None),
+            if let Some(sub) = subfolder
+                && sub != wf.output.subfolder
+            {
+                return ("missing_output".into(), None);
+            }
+            return match download(app, root, wf, file).await {
+                Some(media) => ("success".into(), Some(media)),
+                None => ("missing_output".into(), None),
             };
         }
         // An unknown POST outcome is not grounds for releasing the device.
@@ -283,7 +281,7 @@ async fn watch(app: &App, lease: &Lease, root: &str, id: &str) -> (&'static str,
             if q["queue_running"] == json!([]) && q["queue_pending"] == json!([]) {
                 absent += 1;
                 if absent >= 4 {
-                    return ("interrupted", None);
+                    return ("interrupted".into(), None);
                 }
             } else {
                 absent = 0
@@ -291,8 +289,14 @@ async fn watch(app: &App, lease: &Lease, root: &str, id: &str) -> (&'static str,
         }
     }
 }
-async fn download(app: &App, root: &str, file: &str) -> Option<Vec<u8>> {
-    if !file.ends_with(".mp4") || file.contains(['/', '\\']) {
+
+async fn download(
+    app: &App,
+    root: &str,
+    wf: &Workflow,
+    file: &str,
+) -> Option<(Vec<u8>, &'static str)> {
+    if !wf.output.format.matches_filename(file) {
         return None;
     }
     let mut res = app
@@ -300,7 +304,7 @@ async fn download(app: &App, root: &str, file: &str) -> Option<Vec<u8>> {
         .get(format!("{root}/view"))
         .query(&[
             ("filename", file),
-            ("subfolder", "ServeShiftAI"),
+            ("subfolder", wf.output.subfolder.as_str()),
             ("type", "output"),
         ])
         .timeout(Duration::from_secs(60))
@@ -309,26 +313,43 @@ async fn download(app: &App, root: &str, file: &str) -> Option<Vec<u8>> {
         .ok()?
         .error_for_status()
         .ok()?;
+    let limit = wf.max_bytes();
     let mut data = vec![];
     while let Some(part) = res.chunk().await.ok()? {
-        if data.len() + part.len() > 32 * 1024 * 1024 {
+        if data.len() + part.len() > limit {
             return None;
         }
         data.extend_from_slice(&part);
     }
-    (data.get(4..8) == Some(b"ftyp")).then_some(data)
+    wf.output
+        .format
+        .matches_magic(&data)
+        .then_some((data, wf.output.format.mime()))
 }
 
 async fn records(app: App, service: String, id: Option<String>) -> Result<Json<Value>, Problem> {
     port(&app, &service)?;
+    let wf = workflow_for(&app, &service);
     let mut result = json!({});
     for job in db(&app, move |j| j.list(&service, id.as_deref())).await? {
         let ok = job.state == "success";
         let key = &job.prompt_id;
-        let mut item = json!({"prompt_id":key,"created":job.created,"status":{"status_str":job.state,"completed":ok},"outputs":{}});
+        let ext = ext_for_mime(&job.mime);
+        let mut item = json!({
+            "prompt_id": key,
+            "created": job.created,
+            "status": {
+                "status_str": job.state,
+                "completed": ok,
+                "content_type": job.mime,
+                "size_bytes": job.size_bytes
+            },
+            "outputs": {}
+        });
         if ok {
-            item["outputs"]["12"] =
-                json!({"images":[{"filename":format!("{key}.mp4"),"subfolder":"","type":"output"}]})
+            item["outputs"][&wf.output.node] = json!({
+                "images": [{"filename": format!("{key}.{ext}"), "subfolder": "", "type": "output"}]
+            });
         }
         if let Some(progress) = app.progress.0.lock().expect("progress").get(key) {
             item["progress"] = progress.clone();
@@ -349,16 +370,20 @@ async fn queue(
         .iter()
         .filter(|ticket| ticket.service == service)
         .count();
-    let jobs = db(&app, move |j| j.list(&service, None)).await?;
+    let owner = service.clone();
+    let (jobs, archive) = db(&app, move |j| Ok((j.list(&owner, None)?, j.stats(&owner)?))).await?;
     // Prompt IDs only exist after admission. Never include the upstream graph.
     let running: Vec<_> = jobs
         .iter()
         .filter(|j| j.state == "running")
         .map(|j| json!([0, j.prompt_id, {}, {}, []]))
         .collect();
-    Ok(Json(
-        json!({"queue_running":running,"queue_pending":[],"gateway_waiting":waiting}),
-    ))
+    Ok(Json(json!({
+        "queue_running": running,
+        "queue_pending": [],
+        "gateway_waiting": waiting,
+        "archive": archive
+    })))
 }
 async fn history(
     State(app): State<App>,
@@ -372,6 +397,17 @@ async fn one(
 ) -> Result<Json<Value>, Problem> {
     records(app, service, Some(id)).await
 }
+async fn remove(
+    State(app): State<App>,
+    Path((service, id)): Path<(String, String)>,
+) -> Result<StatusCode, Problem> {
+    port(&app, &service)?;
+    match db(&app, move |j| j.delete(&service, &id)).await? {
+        DeleteResult::Deleted => Ok(StatusCode::NO_CONTENT),
+        DeleteResult::Running => Err(Problem(StatusCode::CONFLICT, "render_running")),
+        DeleteResult::NotFound => Err(missing()),
+    }
+}
 #[derive(Deserialize)]
 struct File {
     filename: String,
@@ -382,15 +418,16 @@ async fn view(
     Query(file): Query<File>,
 ) -> Result<Response, Problem> {
     port(&app, &service)?;
-    let id = file
-        .filename
-        .strip_suffix(".mp4")
-        .ok_or(missing())?
-        .to_string();
-    let data = db(&app, move |j| j.video(&service, &id))
+    let (id, ext) = file.filename.rsplit_once('.').ok_or(missing())?;
+    let id = id.to_string();
+    let ext = ext.to_ascii_lowercase();
+    let (data, mime) = db(&app, move |j| j.media(&service, &id))
         .await?
         .ok_or(missing())?;
-    Ok(([(header::CONTENT_TYPE, "video/mp4")], data).into_response())
+    if ext != ext_for_mime(&mime) {
+        return Err(missing());
+    }
+    Ok(([(header::CONTENT_TYPE, mime)], data).into_response())
 }
 #[derive(Deserialize)]
 struct Cancel {
@@ -445,7 +482,9 @@ mod tests {
     use super::*;
     #[test]
     fn closed_graph() {
-        assert!(validate(&template()));
+        let wf = builtin_wan();
+        wf.validate_spec().unwrap();
+        assert!(wf.validate_graph(&template()));
         for path in [
             "/12/inputs/filename_prefix",
             "/1/class_type",
@@ -455,7 +494,7 @@ mod tests {
         ] {
             let mut g = template();
             *g.pointer_mut(path).unwrap() = json!("../file");
-            assert!(!validate(&g));
+            assert!(!wf.validate_graph(&g));
         }
     }
 }

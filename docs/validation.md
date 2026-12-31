@@ -113,12 +113,26 @@ the API dialog to check that credentials are cleared.
 ## Protocol and render checks
 
 The default fixture verifies endpoint selection before launch, model mapping,
-credential isolation, graph validation, scoped interruption, cold retrieval
-and restart persistence. On Linux an isolated test kills its own gateway
-during a synthetic render and verifies that the managed child exits and the
-ticket becomes interrupted without a second launch. The optional browser
-check also verifies that editing resolution and frame count updates the
-graph, authorization preserves drafts, and history fits a narrow screen.
+credential isolation, speech audio streaming (`audio/wav`, `audio/pcm`),
+detection SSRF rejection (refusing `http://`, `file://` and non-image data URIs
+before admission), closed-world ComfyUI graph validation (both built-in Wan MP4
+and custom `--workflows` PNG templates), scoped interruption, bounded archive
+retention (`--archive-max-jobs`, `--archive-max-mib`, `expired` eviction,
+running-job protection and explicit `DELETE`), cold retrieval and restart
+persistence. On Linux an isolated test kills its own gateway during a synthetic
+render and verifies that the managed child exits and the ticket becomes
+interrupted without a second launch. The optional browser check also verifies
+that editing resolution and frame count updates the graph, authorization
+preserves drafts, speech and detection interfaces appear in the editor and API
+explorer, and history fits a narrow screen.
 
-The [video exercise](video.md) describes opt-in hardware checks, timing,
-audio and video verification and the limits of the supported workflow.
+A Linux debug run passed 27 Rust tests, 21 gateway contract tests (including
+both Linux parent-death checks), `tests/live_admission.py`,
+`tests/worker_recovery.py`, and `tests/measure.py` (264.7 ms cold, 0.465 ms
+direct median vs 1.315 ms gateway median, 16,112 KiB idle RSS, 0.333% idle CPU).
+The OpenAI Python client 2.54.0 verified `audio.speech.create` WAV retrieval
+against the local loopback fixture.
+
+The [video exercise](video.md) describes opt-in hardware checks (`tests/media_suite.py`),
+timing, audio, image, detection, video verification and the limits of supported
+workflows.

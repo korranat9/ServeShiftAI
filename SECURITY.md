@@ -26,9 +26,12 @@ custom route may send a separately provided upstream credential. A malicious
 or misconfigured upstream can echo data. Protect local services, avoid secrets
 in request examples and do not share responses without review.
 
-Use a dedicated ComfyUI profile with only the reviewed custom node. The
-inference token grants access to the entire render history of enabled video
-services, including downloads and interruption. A reused service ID exposes
-its previous history. Keep the SQLite file private. The database retains
-completed MP4s without automatic expiry. Engines may keep their own copies
-of prompts, logs and media. Protect those directories and backups as well.
+Use a dedicated ComfyUI profile with only reviewed custom nodes and review any
+`--workflows` file as trusted configuration. The inference token grants access
+to the render history of enabled ComfyUI services, including downloads,
+interruption and deletion. A reused service ID exposes its previous history.
+Keep the SQLite file private. Configure `--archive-max-jobs` and
+`--archive-max-mib` to bound retained media on disk. Engines may keep their own
+copies of prompts, logs and media. Protect those directories and backups as
+well. Detection endpoints reject remote URLs and local file paths, requiring
+inline base64 image data URIs within the 8 MiB request cap.

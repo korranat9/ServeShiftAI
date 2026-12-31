@@ -5,13 +5,15 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use registry::{Backend, Protocol, Service, contract_input::Auth};
+use registry::{Backend, Protocol, Service, contract_input::Auth, workflows::Workflows};
 use serde_json::{Value, json};
+
+const SAMPLE_PNG_DATA_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 pub async fn published(State(app): State<App>) -> Json<Value> {
     let mut all = app.scheduler.snapshot().catalog.services;
     all.retain(|s| s.enabled && s.idle.is_none());
-    Json(describe(&all))
+    Json(describe(&all, &app.workflows))
 }
 pub async fn single(
     State(app): State<App>,
@@ -25,10 +27,10 @@ pub async fn single(
         .into_iter()
         .find(|s| s.id == id && s.idle.is_none())
         .ok_or(Problem(StatusCode::NOT_FOUND, "no_api"))?;
-    Ok(Json(describe(&[s])))
+    Ok(Json(describe(&[s], &app.workflows)))
 }
 
-fn describe(services: &[Service]) -> Value {
+fn describe(services: &[Service], workflows: &Workflows) -> Value {
     let mut doc = json!({
         "openapi":"3.0.3","info":{"title":"ServeShiftAI","version":env!("CARGO_PKG_VERSION")},
         "servers":[{"url":"/"}],"paths":{},
@@ -89,19 +91,68 @@ fn describe(services: &[Service]) -> Value {
             doc["paths"]["/v1/models"] = json!({"get":{"summary":"List enabled model aliases","responses":{"200":{"description":"Model list"}}}});
         }
     }
+    let speech_aliases: Vec<_> = services
+        .iter()
+        .filter(|s| s.protocol == Protocol::Speech)
+        .flat_map(|s| &s.aliases)
+        .collect();
+    if let Some(model) = speech_aliases.first() {
+        doc["paths"]["/v1/audio/speech"] = json!({"post":{
+            "summary":"Synthesize speech audio",
+            "requestBody":{"required":true,"content":{"application/json":{
+                "schema":{"type":"object","required":["model","input","voice"],"properties":{
+                    "model":{"type":"string","enum":speech_aliases},
+                    "input":{"type":"string","minLength":1,"maxLength":4096},
+                    "voice":{"type":"string","minLength":1,"maxLength":64},
+                    "response_format":{"type":"string","enum":["wav","mp3","opus","aac","flac","pcm"],"default":"wav"},
+                    "speed":{"type":"number","minimum":0.25,"maximum":4.0,"default":1.0}}},
+                "example":{"model":model,"input":"สวัสดีตอนเช้าครับ","voice":"female","response_format":"wav","speed":1.0}}}},
+            "responses":{"200":{"description":"Synthesized audio stream","content":{
+                "audio/wav":{"schema":{"type":"string","format":"binary"}},
+                "audio/mpeg":{"schema":{"type":"string","format":"binary"}},
+                "audio/pcm":{"schema":{"type":"string","format":"binary"}}}}}
+        }});
+        doc["paths"]["/v1/models"] = json!({"get":{"summary":"List enabled model aliases","responses":{"200":{"description":"Model list"}}}});
+    }
+    let detect_aliases: Vec<_> = services
+        .iter()
+        .filter(|s| s.protocol == Protocol::Detection)
+        .flat_map(|s| &s.aliases)
+        .collect();
+    if let Some(model) = detect_aliases.first() {
+        doc["paths"]["/v1/detections"] = json!({"post":{
+            "summary":"Detect objects in an inline image",
+            "requestBody":{"required":true,"content":{"application/json":{
+                "schema":{"type":"object","required":["model","image"],"properties":{
+                    "model":{"type":"string","enum":detect_aliases},
+                    "image":{"type":"string","description":"Base64 data URI (image/png, image/jpeg or image/webp)"},
+                    "threshold":{"type":"number","minimum":0.0,"maximum":1.0,"default":0.5},
+                    "max_detections":{"type":"integer","minimum":1,"maximum":500,"default":50},
+                    "labels":{"type":"array","items":{"type":"string"}}}},
+                "example":{"model":model,"image":SAMPLE_PNG_DATA_URI,"threshold":0.5,"max_detections":20}}}},
+            "responses":{"200":{"description":"Detected objects","content":{"application/json":{}}}}
+        }});
+        doc["paths"]["/v1/models"] = json!({"get":{"summary":"List enabled model aliases","responses":{"200":{"description":"Model list"}}}});
+    }
     for s in services {
         if s.protocol == Protocol::Comfy {
+            let wf = workflows
+                .get(&s.id)
+                .cloned()
+                .unwrap_or_else(crate::comfy::builtin_wan);
             let base = format!("/comfy/{}", s.id);
+            let mime = wf.output.format.mime();
+            let ext = wf.output.format.ext();
             for (path, summary, example, status) in [
                 (
                     "prompt",
-                    "Submit the approved Wan graph",
-                    json!({"prompt":crate::comfy::template()}),
+                    format!("Submit approved workflow ({})", wf.name),
+                    json!({"prompt": wf.graph}),
                     "200",
                 ),
                 (
                     "interrupt",
-                    "Interrupt a running render",
+                    "Interrupt a running render".into(),
                     json!({"prompt_id":"replace-with-job-id"}),
                     "202",
                 ),
@@ -110,22 +161,28 @@ fn describe(services: &[Service]) -> Value {
             }
             for (path, summary) in [
                 ("workflow", "Get the approved graph"),
-                ("queue", "Get active IDs and admission backlog"),
+                ("queue", "Get active IDs, backlog and archive usage"),
                 ("history", "List recent renders"),
                 ("history/{id}", "Get render status"),
-                ("view", "Download a completed MP4"),
+                ("view", "Download archived render output"),
             ] {
                 let mut get = json!({"summary":summary,"tags":[s.id],"responses":{"200":{"description":"Success"}}});
                 if path == "history/{id}" {
-                    get["parameters"] = json!([{"in":"path","name":"id","required":true,"schema":{"type":"string"}}])
+                    get["parameters"] = json!([{"in":"path","name":"id","required":true,"schema":{"type":"string"}}]);
                 }
                 if path == "view" {
-                    get["parameters"] = json!([{"in":"query","name":"filename","required":true,"schema":{"type":"string"}}]);
+                    get["parameters"] = json!([{"in":"query","name":"filename","required":true,"schema":{"type":"string"},"example":format!("prompt-id.{ext}")}]);
                     get["responses"]["200"]["content"] =
-                        json!({"video/mp4":{"schema":{"type":"string","format":"binary"}}});
+                        json!({(mime):{"schema":{"type":"string","format":"binary"}}});
                 }
                 doc["paths"][format!("{base}/{path}")] = json!({"get":get});
             }
+            doc["paths"][format!("{base}/history/{{id}}")]["delete"] = json!({
+                "summary":"Delete a completed or failed render from the archive",
+                "tags":[s.id],
+                "parameters":[{"in":"path","name":"id","required":true,"schema":{"type":"string"}}],
+                "responses":{"204":{"description":"Deleted"},"409":{"description":"Render is still running"}}
+            });
         }
 
         for op in &s.operations {

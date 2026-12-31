@@ -56,9 +56,9 @@ class Gateway(unittest.TestCase):
         self.spec = self.catalog["services"][0]
         self.spec.update(backend="process", port=self.upstream, idle_ms=2000)
 
-    def start(self):
+    def start(self, extra_args=()):
         self.daemon = subprocess.Popen(
-            [str(BINARY), "--port", str(self.port), "--demo", "--profiles", "profiles.json"],
+            [str(BINARY), "--port", str(self.port), "--demo", "--profiles", "profiles.json", *extra_args],
             cwd=self.folder, stderr=self.log,
             env=dict(os.environ, SERVESHIFTAI_API_TOKEN=API, SERVESHIFTAI_ADMIN_TOKEN=ADMIN))
         self.addCleanup(self.stop)
@@ -94,6 +94,150 @@ class Gateway(unittest.TestCase):
         env.pop("SERVESHIFTAI_API_TOKEN", None)
         return subprocess.check_output(
             [str(BINARY), "--port", str(self.port), *args], env=env, text=True, timeout=8)
+
+    def raw_call(self, path, token=API, method="GET", data=None, extra=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            headers = {"Authorization": "Bearer " + token, **(extra or {})}
+            if data is not None:
+                headers["Content-Type"] = "application/json"
+            conn.request(method, path, None if data is None else json.dumps(data), headers)
+            response = conn.getresponse()
+            return response.status, response.getheader("Content-Type", ""), response.read()
+        finally:
+            conn.close()
+
+    def test_speech_endpoint_and_audio_streaming(self):
+        self.spec.update(protocol="speech")
+        self.assertEqual(self.save(), 200)
+        for bad in (
+            {"model": "demo-chat", "input": "   ", "voice": "female"},
+            {"model": "demo-chat", "input": "hello"},
+            {"model": "demo-chat", "input": "hello", "voice": "female", "response_format": "exe"},
+            {"model": "demo-chat", "input": "hello", "voice": "female", "speed": 9.0},
+            {"model": "demo-chat", "input": "hello", "voice": "female", "stream": True},
+        ):
+            self.assertEqual(self.call("/v1/audio/speech", API, "POST", bad)[0], 400)
+        self.assertEqual(self.chat()[0], 404)
+        self.assertEqual(self.call("/v1/detections", API, "POST", {
+            "model": "demo-chat",
+            "image": "data:image/png;base64,iVBORw0KGgo=",
+        })[0], 404)
+        self.assertEqual(self.status()["services"][0]["starts"], 0)
+        paths = self.call("/openapi.json")[1]["paths"]
+        self.assertIn("/v1/audio/speech", paths)
+        self.assertIn("audio/wav", paths["/v1/audio/speech"]["post"]["responses"]["200"]["content"])
+        code, mime, body = self.raw_call(
+            "/v1/audio/speech", API, "POST",
+            {"model": "demo-chat", "input": "สวัสดี", "voice": "female", "response_format": "wav", "speed": 1.0},
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(mime, "audio/wav")
+        self.assertTrue(body.startswith(b"RIFF") and b"WAVE" in body[:16])
+        code, mime, body = self.raw_call(
+            "/v1/audio/speech", API, "POST",
+            {"model": "demo-fast", "input": "สวัสดี", "voice": "male", "response_format": "pcm"},
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(mime, "audio/pcm")
+        self.assertEqual(body, b"\x00\x00\x01\x00")
+        self.assertEqual(self.status()["services"][0]["starts"], 1)
+
+    def test_detection_endpoint_and_ssrf_guard(self):
+        self.spec.update(protocol="detection")
+        self.assertEqual(self.save(), 200)
+        sample = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        for bad in (
+            {"model": "demo-chat", "image": "http://127.0.0.1/secret.png"},
+            {"model": "demo-chat", "image": "file:///etc/passwd"},
+            {"model": "demo-chat", "image": "data:text/html;base64,PGgxPg=="},
+            {"model": "demo-chat", "image": sample, "threshold": 1.5},
+            {"model": "demo-chat", "image": sample, "max_detections": 0},
+            {"model": "demo-chat", "image": sample, "stream": True},
+        ):
+            self.assertEqual(self.call("/v1/detections", API, "POST", bad)[0], 400)
+        self.assertEqual(self.chat()[0], 404)
+        self.assertEqual(self.call("/v1/audio/speech", API, "POST", {
+            "model": "demo-chat", "input": "hi", "voice": "female"
+        })[0], 404)
+        self.assertEqual(self.status()["services"][0]["starts"], 0)
+        paths = self.call("/openapi.json")[1]["paths"]
+        self.assertIn("/v1/detections", paths)
+        code, value = self.call("/v1/detections", API, "POST", {
+            "model": "demo-fast", "image": sample, "threshold": 0.4, "max_detections": 10, "labels": ["bicycle"]
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(value["seen"]["model"], self.spec["model"])
+        self.assertFalse(value["auth"])
+        self.assertEqual(value["data"][0]["label"], "bicycle")
+
+    def test_custom_comfy_workflow_and_archive_retention(self):
+        workflows = {
+            "demo": {
+                "name": "Synthetic PNG keyframe",
+                "output": {"node": "3", "subfolder": "ServeShiftAI", "format": "png", "max_mib": 4},
+                "inputs": [
+                    {"node": "1", "field": "text", "kind": "string", "max_len": 200, "non_empty": True},
+                    {"node": "2", "field": "steps", "kind": "integer", "min": 4, "max": 20},
+                ],
+                "graph": {
+                    "1": {"class_type": "CLIPTextEncode", "inputs": {"text": "sunrise"}},
+                    "2": {"class_type": "KSampler", "inputs": {"steps": 8}},
+                    "3": {"class_type": "SaveImage", "inputs": {"images": ["2", 0], "filename_prefix": "ServeShiftAI/frame"}},
+                },
+            }
+        }
+        wf_file = self.folder / "workflows.json"
+        wf_file.write_text(json.dumps(workflows))
+        self.stop()
+        self.start(("--workflows", str(wf_file), "--archive-max-jobs", "2", "--archive-max-mib", "1"))
+        self.catalog = self.status()["catalog"]
+        self.spec = self.catalog["services"][0]
+        self.spec.update(backend="process", port=self.upstream, protocol="comfy",
+                         aliases=[], model="", concurrency=1, idle_ms=2000)
+        self.assertEqual(self.save(), 200)
+        root = "/comfy/demo/"
+        body = self.call(root + "workflow")[1]
+        self.assertEqual(body["workflow"]["format"], "png")
+        self.assertEqual(body["workflow"]["content_type"], "image/png")
+        bad = json.loads(json.dumps(body))
+        bad["prompt"]["3"]["inputs"]["filename_prefix"] = "../escape"
+        self.assertEqual(self.call(root + "prompt", API, "POST", bad)[0], 422)
+        bad2 = json.loads(json.dumps(body))
+        bad2["prompt"]["2"]["inputs"]["steps"] = 99
+        self.assertEqual(self.call(root + "prompt", API, "POST", bad2)[0], 422)
+        self.assertEqual(self.status()["services"][0]["starts"], 0)
+        schema = self.call("/openapi.json")[1]["paths"]
+        self.assertIn("image/png", schema[root + "view"]["get"]["responses"]["200"]["content"])
+        self.assertIn("delete", schema[root + "history/{id}"])
+
+        ids = []
+        for idx in range(3):
+            req = json.loads(json.dumps(body))
+            req["prompt"]["1"]["inputs"]["text"] = f"frame {idx}"
+            code, ticket = self.call(root + "prompt", API, "POST", req)
+            self.assertEqual(code, 200)
+            key = ticket["prompt_id"]
+            ids.append(key)
+            if idx == 0:
+                self.assertEqual(self.call(root + "history/" + key, API, "DELETE")[0], 409)
+            wait(lambda k=key: self.call(root + "history/" + k)[1][k]["status"]["status_str"] == "success")
+        # Retention cap (2 terminal jobs) pruned ids[0] while keeping ids[1] and ids[2].
+        hist = self.call(root + "history")[1]
+        self.assertNotIn(ids[0], hist)
+        self.assertIn(ids[1], hist)
+        self.assertIn(ids[2], hist)
+        code, mime, data = self.raw_call(root + "view?filename=" + ids[2] + ".png")
+        self.assertEqual(code, 200)
+        self.assertEqual(mime, "image/png")
+        self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(self.raw_call(root + "view?filename=" + ids[2] + ".mp4")[0], 404)
+        q = self.call(root + "queue")[1]
+        self.assertEqual(q["archive"]["max_jobs_per_service"], 2)
+        self.assertEqual(q["archive"]["stored_media"], 2)
+        self.assertEqual(self.call(root + "history/" + ids[2], API, "DELETE")[0], 204)
+        self.assertEqual(self.call(root + "history/" + ids[2])[1], {})
+        self.assertEqual(self.raw_call(root + "view?filename=" + ids[2] + ".png")[0], 404)
 
     def test_protocol_admission_and_model_mapping(self):
         self.spec.update(protocol="embeddings")

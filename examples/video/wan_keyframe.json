@@ -1,0 +1,84 @@
+{
+  "keyframe": {
+    "name": "Wan 2.2 · Single-frame PNG keyframe",
+    "output": {
+      "node": "10",
+      "subfolder": "ServeShiftAI",
+      "format": "png",
+      "max_mib": 16
+    },
+    "inputs": [
+      {
+        "node": "4",
+        "field": "text",
+        "label": "Scene description",
+        "kind": "string",
+        "max_len": 2000,
+        "non_empty": true
+      },
+      {
+        "node": "5",
+        "field": "text",
+        "label": "Negative prompt",
+        "kind": "string",
+        "max_len": 1000
+      },
+      {
+        "node": "6",
+        "field": "width",
+        "label": "Width",
+        "kind": "integer",
+        "min": 416,
+        "max": 768,
+        "choices": [416, 640, 768]
+      },
+      {
+        "node": "6",
+        "field": "height",
+        "label": "Height",
+        "kind": "integer",
+        "min": 256,
+        "max": 448,
+        "choices": [256, 352, 448]
+      },
+      {
+        "node": "8",
+        "field": "steps",
+        "label": "Steps",
+        "kind": "integer",
+        "min": 4,
+        "max": 40
+      },
+      {
+        "node": "8",
+        "field": "seed",
+        "label": "Seed",
+        "kind": "integer",
+        "min": 0,
+        "max": 9007199254740991
+      }
+    ],
+    "links": [
+      {
+        "kind": "map",
+        "from_node": "6",
+        "from_field": "width",
+        "to_node": "6",
+        "to_field": "height",
+        "pairs": [[416, 256], [640, 352], [768, 448]]
+      }
+    ],
+    "graph": {
+      "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "wan2.2_ti2v_5B_fp16.safetensors", "weight_dtype": "default"}},
+      "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors", "type": "wan", "device": "default"}},
+      "3": {"class_type": "VAELoader", "inputs": {"vae_name": "wan2.2_vae.safetensors"}},
+      "4": {"class_type": "CLIPTextEncode", "inputs": {"text": "A red bicycle parked beside a wooden boat on a sunlit riverside pier, sharp daylight photograph.", "clip": ["2", 0]}},
+      "5": {"class_type": "CLIPTextEncode", "inputs": {"text": "blurry, distorted, watermark, text, low quality", "clip": ["2", 0]}},
+      "6": {"class_type": "Wan22ImageToVideoLatent", "inputs": {"vae": ["3", 0], "width": 640, "height": 352, "length": 1, "batch_size": 1}},
+      "7": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": 5}},
+      "8": {"class_type": "KSampler", "inputs": {"model": ["7", 0], "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["6", 0], "seed": 42, "steps": 20, "cfg": 5, "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1}},
+      "9": {"class_type": "VAEDecodeTiled", "inputs": {"samples": ["8", 0], "vae": ["3", 0], "tile_size": 512, "overlap": 64, "temporal_size": 48, "temporal_overlap": 8}},
+      "10": {"class_type": "SaveImage", "inputs": {"images": ["9", 0], "filename_prefix": "ServeShiftAI/keyframe"}}
+    }
+  }
+}

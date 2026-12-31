@@ -2,21 +2,27 @@
 
 This optional Linux example combines [Wan 2.2 TI2V 5B](https://docs.comfy.org/tutorials/video/wan/wan2_2),
 [MakHamTTS](https://huggingface.co/pythainlp/MakHamTTS),
+[RT-DETR r18vd](https://huggingface.co/PekingU/rtdetr_r18vd),
 [multilingual E5 Small](https://huggingface.co/intfloat/multilingual-e5-small)
 and the [two-card Muse profile](basalt.md). Review the engine and model
-licenses before downloading. The repository contains the graph, an optional
-ComfyUI node and an embedding server. No weights are bundled.
+licenses before downloading. The repository contains the graphs, an optional
+ComfyUI node and standalone speech, detection and embedding servers. No weights
+are bundled.
 
 | Service | Device | VRAM reservation | Host RAM | Interface |
 | --- | --- | ---: | ---: | --- |
-| Wan and CPU narration | First GPU | 13,824 MiB | 24 GiB | ComfyUI |
-| E5 | Second GPU | 2,048 MiB | 4 GiB | Embeddings |
+| Wan and CPU narration | First GPU | 13,824 MiB | 24 GiB | ComfyUI (`mp4` or custom `--workflows` `png`) |
+| E5 | Second GPU | 2,048 MiB | 4 GiB | Embeddings (`/v1/embeddings`) |
+| RT-DETR r18vd | Second GPU | 2,048 MiB | 4 GiB | Detection (`/v1/detections`) |
+| MakHamTTS | CPU only | 0 MiB | 1 GiB | Speech (`/v1/audio/speech`) |
 | Muse | Both GPUs | 12,288 MiB each | 16 GiB | Chat and stateless Responses |
 
-The example sets exclusive assignments, two slots, a 32 GiB host budget and
-14,336 MiB per device. Wan and E5 can overlap. Muse waits until both devices
-are available. Plan headroom for other applications. Reservations are
-estimates. Keep services in **Auto** for switching. **Start** pins a service.
+The example sets exclusive GPU assignments, a 32 GiB host budget and
+14,336 MiB per device. Start the daemon with `--slots 3` if you want CPU speech
+to run alongside two single-GPU services. Wan can overlap with either E5 or
+RT-DETR on the second GPU. Muse waits until both devices are available. Plan
+headroom for other applications. Reservations are estimates. Keep services in
+**Auto** for switching. **Start** pins a service.
 
 ## Prepare an isolated example
 
@@ -39,7 +45,7 @@ uv pip install https://github.com/awslabs/FastThaiG2P/archive/e739b07101fe4bd62e
 mkdir "$media/comfy/custom_nodes/serveshift_tts"
 cp examples/video/narration.py "$media/comfy/custom_nodes/serveshift_tts/__init__.py"
 ln -s "$media/speech" "$media/comfy/models/makham"
-cp examples/embeddings.py "$media/"
+cp examples/embeddings.py examples/speech.py examples/detect.py "$media/"
 ```
 
 The [manifest](../examples/video/models.json) pins model revisions and SHA-256
@@ -101,6 +107,24 @@ silent track when left blank. Overlong speech fails instead of clipping. Audio
 is voice-over without lip synchronization. For the full protocol subset and
 retention behavior see [API](api.md) and [ADR 0005](adr/0005-render-leases.md).
 
+## Custom workflows and bounded archive retention
+
+Pass `--workflows <file>` at daemon startup to bind an operator-reviewed ComfyUI
+workflow JSON specification to a service ID (see
+[wan_keyframe.json](../examples/video/wan_keyframe.json) for a single-frame PNG
+keyframe workflow using the same Wan 2.2 weights). Only fields explicitly listed
+in `inputs` and `links` may vary; every `class_type`, model file and output
+`filename_prefix` remains locked to the template. Supported archived output
+formats are `mp4`, `png`, `webp` and `jpeg`, verified by filename extension and
+magic bytes. Arbitrary client-authored graphs, multi-file batch outputs and
+multipart image inputs remain outside this boundary.
+
+Use `--archive-max-jobs` (default 50 terminal renders per service) and
+`--archive-max-mib` (default 512 MiB total media) to bound SQLite growth. Oldest
+completed media blobs expire to `expired` under the byte cap, excess terminal
+rows are pruned per service, and `DELETE /comfy/{service}/history/{id}` removes
+any non-running render immediately.
+
 ## Observed on two RTX 5060 Ti 16 GB cards
 
 A Chrome run against the Linux gateway used a 768 × 448 river scene with
@@ -119,3 +143,27 @@ the related English sentence above an unrelated sentence. These samples provide 
 test. Language quality needs a larger evaluation. A separate short run
 showed live progress and a scoped interrupt at step 2 of 18. The dashboard
 reported interruption about two seconds later.
+
+A separate automated run (`tests/media_suite.py`) verified standalone speech,
+standalone detection, the custom PNG keyframe workflow, bounded archive
+retention and dual-GPU handoff on the same two RTX 5060 Ti 16 GB cards (starting
+from 15,689 MiB and 14,884 MiB free VRAM):
+
+- **Standalone MakHamTTS (`/v1/audio/speech`, CPU only)**: cold start plus a
+  3.27-second 24 kHz 16-bit mono WAV (157,244 bytes) completed in 4.56 seconds,
+  followed by male-voice raw PCM (81,600 bytes).
+- **Custom Wan 2.2 PNG workflow (`--workflows examples/video/wan_keyframe.json`,
+  GPU 0, `--archive-max-jobs 1 --archive-max-mib 16`)**: first cold 640 × 352
+  PNG keyframe (406,794 bytes) completed in 23.63 seconds; second warm keyframe
+  (287,873 bytes) completed in 14.54 seconds and automatically evicted the
+  first render under the 1-job cap (`stored_media: 1`).
+- **Standalone RT-DETR r18vd (`/v1/detections`, GPU 1)**: cold start and
+  inference on both Wan-generated 640 × 352 PNG keyframes completed in 6.06
+  seconds while ComfyUI remained resident on GPU 0, detecting `bicycle` (0.5858)
+  and `chair` (0.4197) in the first scene.
+- **Muse handoff and cold archive recovery**: a stateless `POST /v1/responses`
+  request drained both single-GPU engines, loaded Muse across both cards and
+  returned `323` in 18.9 seconds. After daemon restart while all engines were
+  cold, the retained PNG matched byte-for-byte, `DELETE /comfy/keyframe/history/{id}`
+  returned 204 and cleared stored archive bytes to zero, and both cards
+  returned to their exact baseline free memory (15,689 MiB and 14,884 MiB).

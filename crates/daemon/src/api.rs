@@ -6,7 +6,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
-use registry::Catalog;
+use registry::{Catalog, workflows::Workflows};
 use runtime::{Failure, Scheduler};
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
@@ -15,6 +15,7 @@ use subtle::ConstantTimeEq;
 pub struct App {
     pub progress: crate::comfy::Progress,
     pub jobs: registry::jobs::Jobs,
+    pub workflows: Workflows,
     pub events: tokio::sync::broadcast::Sender<(String, Value)>,
     pub scheduler: Scheduler,
     pub client: reqwest::Client,
@@ -99,6 +100,7 @@ pub fn routes(
     admin: String,
     user: String,
     jobs: registry::jobs::Jobs,
+    workflows: Workflows,
 ) -> Router {
     let inference = Router::new()
         .merge(crate::comfy::routes())
@@ -112,6 +114,8 @@ pub fn routes(
         .route("/v1/chat/completions", post(crate::chat::handle))
         .route("/v1/responses", post(crate::chat::handle))
         .route("/v1/embeddings", post(crate::chat::handle))
+        .route("/v1/audio/speech", post(crate::chat::handle))
+        .route("/v1/detections", post(crate::chat::handle))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .route_layer(middleware::from_fn_with_state(user, authenticate));
     let control = Router::new()
@@ -135,8 +139,8 @@ pub fn routes(
         .layer(middleware::map_response(|mut res:Response|async move{
             let h=res.headers_mut();
             h.insert(header::CACHE_CONTROL,header::HeaderValue::from_static("no-store"));
-            h.insert(header::CONTENT_SECURITY_POLICY,header::HeaderValue::from_static("default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'"));
+            h.insert(header::CONTENT_SECURITY_POLICY,header::HeaderValue::from_static("default-src 'self'; media-src 'self' blob:; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'"));
             h.insert(header::X_CONTENT_TYPE_OPTIONS,header::HeaderValue::from_static("nosniff"));
             res
-        })).with_state(App{scheduler,client,jobs,progress:Default::default(),events:tokio::sync::broadcast::channel(128).0})
+        })).with_state(App{scheduler,client,jobs,workflows,progress:Default::default(),events:tokio::sync::broadcast::channel(128).0})
 }

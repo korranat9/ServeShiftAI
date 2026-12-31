@@ -15,6 +15,64 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+fn valid_speech(payload: &Value) -> bool {
+    payload["input"]
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= 4096 && !s.contains('\0'))
+        && payload["voice"]
+            .as_str()
+            .is_some_and(|v| !v.trim().is_empty() && v.len() <= 64 && !v.contains('\0'))
+        && payload.get("response_format").is_none_or(|v| {
+            matches!(
+                v.as_str(),
+                Some("wav" | "mp3" | "opus" | "aac" | "flac" | "pcm")
+            )
+        })
+        && payload.get("speed").is_none_or(|v| {
+            v.as_f64()
+                .is_some_and(|n| n.is_finite() && (0.25..=4.0).contains(&n))
+        })
+        && payload.get("stream").is_none()
+}
+
+fn valid_image_data_uri(value: &Value) -> bool {
+    let Some(raw) = value.as_str() else {
+        return false;
+    };
+    let Some((prefix, body)) = raw.split_once(";base64,") else {
+        return false;
+    };
+    matches!(
+        prefix,
+        "data:image/png" | "data:image/jpeg" | "data:image/jpg" | "data:image/webp"
+    ) && !body.is_empty()
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'\n' | b'\r'))
+}
+
+fn valid_detection(payload: &Value) -> bool {
+    valid_image_data_uri(&payload["image"])
+        && payload.get("threshold").is_none_or(|v| {
+            v.as_f64()
+                .is_some_and(|n| n.is_finite() && (0.0..=1.0).contains(&n))
+        })
+        && payload
+            .get("max_detections")
+            .is_none_or(|v| v.as_u64().is_some_and(|n| (1..=500).contains(&n)))
+        && payload.get("labels").is_none_or(|v| {
+            v.as_array().is_some_and(|arr| {
+                (1..=128).contains(&arr.len())
+                    && arr.iter().all(|item| {
+                        item.as_str().is_some_and(|s| {
+                            !s.trim().is_empty() && s.len() <= 64 && !s.contains('\0')
+                        })
+                    })
+            })
+        })
+        && payload.get("stream").is_none()
+}
+
 pub async fn handle(
     State(app): State<App>,
     axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
@@ -37,6 +95,8 @@ pub async fn handle(
                 && payload.get("previous_response_id").is_none(),
             "invalid_stateless_response_request",
         ),
+        "/v1/audio/speech" => (valid_speech(&payload), "invalid_speech_request"),
+        "/v1/detections" => (valid_detection(&payload), "invalid_detection_request"),
         _ => (
             payload["messages"]
                 .as_array()
@@ -59,6 +119,8 @@ pub async fn handle(
                 && match path {
                     "/v1/embeddings" => s.protocol == Protocol::Embeddings,
                     "/v1/responses" => s.protocol == Protocol::ChatResponses,
+                    "/v1/audio/speech" => s.protocol == Protocol::Speech,
+                    "/v1/detections" => s.protocol == Protocol::Detection,
                     _ => matches!(s.protocol, Protocol::Chat | Protocol::ChatResponses),
                 }
         })
@@ -88,6 +150,13 @@ pub async fn forward(lease: Lease, upstream: reqwest::RequestBuilder) -> Result<
     let mime = match mime.split(';').next().unwrap_or("").trim() {
         "text/event-stream" => "text/event-stream",
         "application/json" => "application/json",
+        "audio/wav" | "audio/x-wav" => "audio/wav",
+        "audio/mpeg" => "audio/mpeg",
+        "audio/ogg" => "audio/ogg",
+        "audio/opus" => "audio/opus",
+        "audio/aac" => "audio/aac",
+        "audio/flac" => "audio/flac",
+        "audio/pcm" => "audio/pcm",
         _ => "application/octet-stream",
     };
     let body = async_stream::stream! {

@@ -24,25 +24,34 @@ def multimedia(root, ids, home, profiles, services, shared):
     root = root.absolute()
     shared = dict(shared, queue_ms=900000)
     services[0].update(protocol="chat_responses", queue_ms=900000, idle_ms=30000)
-    for key, title, protocol, port, args, card, cpu, ram, vram in [
+    for key, title, protocol, port, args, card, cpu, ram, vram, model, aliases in [
         ("wan", "ComfyUI · Wan 2.2 5B", "comfy", 18588,
          [str(root / "comfy/main.py"), "--listen", "127.0.0.1", "--port", "18588",
           "--offline", "--disable-auto-launch", "--disable-all-custom-nodes",
           "--whitelist-custom-nodes", "serveshift_tts", "--preview-method", "none",
           "--disable-metadata", "--reserve-vram", "1.8", "--disable-dynamic-vram"],
-         0, 8, 24576, 13824),
+         0, 8, 24576, 13824, "", []),
         ("e5", "Multilingual E5 Small", "embeddings", 18589,
          [str(root / "embeddings.py"), "--port", "18589", "--weights", str(root / "e5")],
-         1, 2, 4096, 2048),
+         1, 2, 4096, 2048, "multilingual-e5-small", ["e5-small"]),
+        ("speech", "MakHamTTS · Thai speech", "speech", 18590,
+         [str(root / "speech.py"), "--port", "18590", "--weights", str(root / "speech")],
+         None, 2, 1024, 0, "makham-tts", ["makham-tts"]),
+        ("detect", "RT-DETR r18vd · Detection", "detection", 18591,
+         [str(root / "detect.py"), "--port", "18591", "--weights", str(root / "detector")],
+         1, 2, 4096, 2048, "rtdetr-r18vd", ["rtdetr-r18vd"]),
     ]:
         profiles[key] = dict(executable=str(root / "venv/bin/python"), args=args,
                              work_dir=str(home), port=port)
+        resources = (
+            dict(cpu_threads=cpu, ram_mib=ram, gpu_count=0, vram_mib=0, gpu_ids=[], exclusive=False)
+            if card is None
+            else dict(cpu_threads=cpu, ram_mib=ram, gpu_count=1,
+                      vram_mib=vram, gpu_ids=[ids[card]], exclusive=True)
+        )
         spec = dict(shared, id=key, name=title, protocol=protocol, enabled=True,
                     port=port, priority=2, idle_ms=45000 if card == 0 else 90000,
-                    model="" if card == 0 else "multilingual-e5-small",
-                    aliases=[] if card == 0 else ["e5-small"],
-                    resources=dict(cpu_threads=cpu, ram_mib=ram, gpu_count=1,
-                                   vram_mib=vram, gpu_ids=[ids[card]], exclusive=True))
+                    model=model, aliases=aliases, resources=resources)
         if key == "wan":
             spec["readiness"] = "/api/system_stats"
         services.append(spec)

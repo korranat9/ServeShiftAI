@@ -144,7 +144,7 @@
           <div id="history"></div>
         </section>
         <footer class="foot">
-          ServeShiftAI · Phase 2 preview <span id="updated"></span>
+          ServeShiftAI · Phase 3 preview <span id="updated"></span>
         </footer>
       </section>
     </main>
@@ -197,6 +197,7 @@
           <small id="renderNote" role="status"></small>
           <div id="renderList"></div>
           <video id="clip" hidden controls playsinline></video>
+          <img id="stillClip" hidden alt="Rendered output" />
           <a id="downloadClip" hidden>Download MP4</a>
         </section>
         <form id="apiForm">
@@ -258,6 +259,18 @@
               <pre id="graph"></pre>
             </details>
           </div>
+          <div id="detectHelper" hidden>
+            <label
+              >Image file · encoded locally as base64<input
+                id="detectFile"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+            /></label>
+            <small
+              >Encoded in your browser into the JSON request body. Nothing is
+              uploaded elsewhere.</small
+            >
+          </div>
           <div id="parameters"></div>
           <label id="bodyLabel"
             >Request body · application/json<textarea
@@ -282,6 +295,10 @@
             ><small id="responseStatus" role="status"></small>
           </div>
           <div id="apiError" role="alert"></div>
+          <div id="audioPreview" hidden>
+            <audio id="audioClip" controls></audio>
+            <a id="downloadAudio">Download audio</a>
+          </div>
           <pre id="responseBody" hidden></pre>
         </form>
       </div>
@@ -346,7 +363,9 @@
                   Chat + Responses (stateless)
                 </option>
                 <option value="embeddings">Embeddings</option>
-                <option value="comfy">ComfyUI · Wan video</option>
+                <option value="speech">Speech · text-to-speech</option>
+                <option value="detection">Object detection</option>
+                <option value="comfy">ComfyUI · approved workflow</option>
                 <option value="idle">Idle workload</option>
                 <option value="custom">Custom API · OpenAPI / Swagger</option>
               </select></label

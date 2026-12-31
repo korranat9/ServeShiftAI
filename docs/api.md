@@ -13,6 +13,8 @@ administrator token is never accepted as an inference token.
 | POST | `/v1/chat/completions` | Resolves the alias, waits for a lease, forwards JSON and streams the response. |
 | POST | `/v1/responses` | Stateless JSON or SSE for a `chat_responses` alias. |
 | POST | `/v1/embeddings` | JSON input for an `embeddings` alias. |
+| POST | `/v1/audio/speech` | Synthesizes audio (`audio/wav`, `audio/mpeg`, `audio/ogg`, `audio/opus`, `audio/aac`, `audio/flac`, `audio/pcm`) for a `speech` alias. |
+| POST | `/v1/detections` | Detects objects from an inline base64 image data URI for a `detection` alias. |
 
 Targeted subset of the [OpenAI Chat interface](https://developers.openai.com/api/reference/resources/chat).
 Send a string model, nonempty messages array and optional Boolean stream field.
@@ -28,31 +30,46 @@ Adjust client timeouts for cold starts. A client SDK may retry independently.
 Responses accepts string or array input. The gateway sets `store: false` and rejects
 stored, background and previous-ID requests. Send conversation history each time.
 Embeddings accepts a string or nonempty array. Each engine determines supported
-input types, dimensions and encodings. An alias on the wrong endpoint returns
-404 before admission. File upload is outside this subset. Disable client-side
-retries when testing non-idempotent work.
+input types, dimensions and encodings. Speech accepts a nonempty `input` string
+(up to 4,096 characters), a `voice` string, optional `response_format`
+(`wav`, `mp3`, `opus`, `aac`, `flac` or `pcm`) and optional `speed` (`0.25`–`4.0`).
+Detections accepts an inline base64 `image` data URI (`image/png`, `image/jpeg`
+or `image/webp`) within the 8 MiB request body limit, optional `threshold`
+(`0.0`–`1.0`), `max_detections` (`1`–`500`) and `labels` filter strings. Remote
+URLs and file paths are rejected before admission. An alias on the wrong
+endpoint returns 404 before admission. Multipart file upload is outside this
+subset. Disable client-side retries when testing non-idempotent work.
 
 ### ComfyUI
 
 Prefix the following paths with `/comfy/{service}`. All use inference bearer
-auth, including the WebSocket handshake. History and downloads require the
-service to be enabled. They consume no GPU slots.
+auth, including the WebSocket handshake. History, deletion and downloads require
+the service to be enabled. They consume no GPU slots. Pass `--workflows <file>`
+at daemon startup to bind an operator-reviewed workflow specification (video or
+still image) to a ComfyUI service ID; services without an entry use the built-in
+Wan 2.2 graph. `--archive-max-jobs` (default 50 terminal renders per service)
+and `--archive-max-mib` (default 512 MiB total media) bound SQLite retention.
 
 | Method | Route | Behavior |
 | --- | --- | --- |
-| GET | `/workflow` | Return a valid request containing the approved graph. |
+| GET | `/workflow` | Return a valid request containing the approved graph and input summary. |
 | POST | `/prompt` | Submit the edited graph and receive a gateway-generated ComfyUI prompt ID. |
-| GET | `/queue` | Running IDs in redacted tuples. The dedicated engine has no pending queue. `gateway_waiting` counts requests awaiting admission. |
-| GET | `/history` | Return the last 50 jobs keyed by prompt ID. |
+| GET | `/queue` | Running IDs in redacted tuples, `gateway_waiting` backlog and `archive` retention usage. |
+| GET | `/history` | Return up to 50 recent jobs keyed by prompt ID. |
 | GET | `/history/{id}` | Return one job, or an empty object for unknown IDs. |
+| DELETE | `/history/{id}` | Delete a completed or failed render (`204`); returns `409` while running. |
 | POST | `/interrupt` | Send a scoped interrupt for a running `prompt_id`. Check history for the outcome. |
-| GET | `/view?filename={id}.mp4` | Retrieve the archived H.264 MP4, up to 32 MiB per file. |
+| GET | `/view?filename={id}.{ext}` | Retrieve the archived output (`mp4`, `png`, `webp` or `jpg`) with its recorded media type. |
 | WS | `/ws` | Receive service-wide `progress` and terminal `executing` events keyed by `data.prompt_id`. |
 
 A running entry may have a `progress` object with `value` and `max`. Terminal
-states are `success`, `error`, `narration_error`, `rejected`, `interrupted` or
-`missing_output`. Only success sets `status.completed`. After connection loss
-consult history before submitting again. See the [graph contract](video.md).
+states are `success`, `error`, `narration_error` (or workflow-declared node
+codes), `rejected`, `interrupted`, `expired` or `missing_output`. Only `success`
+sets `status.completed`. When total archived media exceeds `--archive-max-mib`,
+the oldest terminal outputs are cleared and marked `expired`. When terminal jobs
+for a service exceed `--archive-max-jobs`, the oldest terminal rows are removed.
+Running jobs are never pruned. After connection loss consult history before
+submitting again. See the [graph contract](video.md) and [ADR 0006](adr/0006-media-protocols-and-workflow-retention.md).
 
 
 ## API descriptions
@@ -81,7 +98,7 @@ returns 409. Changing unrelated cold definitions is allowed.
 | --- | --- |
 | id, name | Unique ID up to 48 ASCII letters, digits, underscores or hyphens. Display name up to 96 bytes. |
 | enabled, aliases, model | For chat, enabled flag, 1–16 globally unique aliases, upstream model identifier. Aliases are case-sensitive. |
-| protocol | Defaults to `chat`. Choose `chat_responses`, `embeddings` or `comfy` for a live engine. ComfyUI requires empty aliases and model, and concurrency 1. |
+| protocol | Defaults to `chat`. Choose `chat_responses`, `embeddings`, `speech`, `detection` or `comfy` for a live engine. ComfyUI requires empty aliases and model, and concurrency 1. |
 | backend, port | mock uses 0, http uses a trusted loopback port, process must match a local profile. HTTP ports must be at least 1024. |
 | readiness | Absolute local HTTP path such as /health. No full URLs or traversal. |
 | slots, concurrency | Integer reservations up to daemon capacity, 1–128 active requests per service. |

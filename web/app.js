@@ -245,7 +245,7 @@ function render(s) {
           if (
             spec.enabled &&
             spec.aliases.length &&
-            spec.protocol !== "embeddings"
+            ["chat", "chat_responses"].includes(spec.protocol)
           )
             actions.append(button("Chat", () => openChat(spec.aliases[0])));
           if (!state.pinned)
@@ -283,7 +283,7 @@ function render(s) {
                 spec.operations.length +
                 " routes"
               : spec.protocol === "comfy"
-                ? "Wan 2.2 · Thai narration"
+                ? "ComfyUI · approved workflow"
                 : spec.aliases.join(", "),
         );
         if (!spec.idle)
@@ -299,9 +299,13 @@ function render(s) {
                   ? "POST /comfy/" + spec.id + "/prompt"
                   : spec.protocol === "embeddings"
                     ? "POST /v1/embeddings"
-                    : spec.protocol === "chat_responses"
-                      ? "POST /v1/chat/completions · /v1/responses"
-                      : "POST /v1/chat/completions",
+                    : spec.protocol === "speech"
+                      ? "POST /v1/audio/speech"
+                      : spec.protocol === "detection"
+                        ? "POST /v1/detections"
+                        : spec.protocol === "chat_responses"
+                          ? "POST /v1/chat/completions · /v1/responses"
+                          : "POST /v1/chat/completions",
               "routeHint",
             ),
           );
@@ -802,9 +806,13 @@ function interfaceChanged(reset) {
   backend.querySelector('[value="http"]').disabled = idle;
   backend.querySelector('[value="process"]').disabled =
     !$("profile").options.length;
-  const native = ["comfy", "chat_responses", "embeddings"].includes(
-    $("interface").value,
-  );
+  const native = [
+    "comfy",
+    "chat_responses",
+    "embeddings",
+    "speech",
+    "detection",
+  ].includes($("interface").value);
   backend.querySelector('[value="mock"]').disabled = native;
   if (backend.selectedOptions[0]?.disabled)
     backend.value = native ? "http" : "mock";

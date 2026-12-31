@@ -7,7 +7,11 @@ mod schema;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use registry::{Profiles, Store};
+use registry::{
+    Profiles, Store,
+    jobs::{DEFAULT_MAX_JOBS_PER_SERVICE, Jobs, Retention},
+    workflows::{Workflows, validate_all as validate_workflows},
+};
 use runtime::Scheduler;
 use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
 
@@ -28,6 +32,15 @@ struct Args {
     /// Read trusted foreground launch profiles. Omit to disable launching executables.
     #[arg(long)]
     profiles: Option<PathBuf>,
+    /// Read operator-reviewed ComfyUI workflow specs keyed by service ID.
+    #[arg(long)]
+    workflows: Option<PathBuf>,
+    /// Maximum terminal renders retained per ComfyUI service.
+    #[arg(long,default_value_t=DEFAULT_MAX_JOBS_PER_SERVICE as u32,value_parser=clap::value_parser!(u32).range(1..=10_000))]
+    archive_max_jobs: u32,
+    /// Maximum archived render media stored in SQLite, in MiB.
+    #[arg(long,default_value_t=512,value_parser=clap::value_parser!(u64).range(1..=102_400))]
+    archive_max_mib: u64,
     /// Seed a new registry with an explicitly synthetic chat service.
     #[arg(long)]
     demo: bool,
@@ -50,11 +63,16 @@ async fn main() -> Result<()> {
     }
     let user = token("SERVESHIFTAI_API_TOKEN")?;
     ensure!(admin != user, "use distinct tokens");
-    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, args.port)).await?;
     let profiles = match &args.profiles {
         None => Profiles::new(),
         Some(path) => serde_json::from_slice(&std::fs::read(path)?).context("invalid profiles")?,
     };
+    let workflows: Workflows = match &args.workflows {
+        None => Workflows::new(),
+        Some(path) => serde_json::from_slice(&std::fs::read(path)?).context("invalid workflows")?,
+    };
+    validate_workflows(&workflows)?;
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, args.port)).await?;
     let store = Store::open(&args.db)?;
     if args.demo && store.load()?.revision == 0 {
         let seed = serde_json::from_str(include_str!("../../../examples/demo.json"))?;
@@ -75,13 +93,14 @@ async fn main() -> Result<()> {
         client.clone(),
     )?;
     scheduler.monitor();
-    let router = api::routes(
-        scheduler.clone(),
-        client,
-        admin,
-        user,
-        registry::jobs::Jobs::open(&args.db)?,
-    );
+    let jobs = Jobs::open_with_retention(
+        &args.db,
+        Retention {
+            max_jobs_per_service: args.archive_max_jobs as usize,
+            max_bytes: args.archive_max_mib * 1024 * 1024,
+        },
+    )?;
+    let router = api::routes(scheduler.clone(), client, admin, user, jobs, workflows);
     eprintln!("ServeShiftAI listening on http://127.0.0.1:{}", args.port);
     let closing = scheduler.clone();
     axum::serve(listener, router)

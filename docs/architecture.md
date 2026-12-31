@@ -40,3 +40,4 @@ Dependencies flow from daemon to runtime to registry. The registry also exposes 
 See [ADR 0001](adr/0001-foundation.md) for the initial design, [ADR 0002](adr/0002-lifecycle-and-admission.md) for lease ownership and [ADR 0003](adr/0003-placement.md) for live placement. [ADR 0004](adr/0004-idle-workers.md) describes preemption and recovery.
 
 [ADR 0005](adr/0005-render-leases.md) covers asynchronous render ownership and interrupted jobs.
+[ADR 0006](adr/0006-media-protocols-and-workflow-retention.md) covers standalone speech and detection protocols, operator-reviewed ComfyUI workflow specifications and bounded archive retention.

@@ -261,6 +261,43 @@ const { chromium } = require("playwright-core"),
       ),
     );
     await page.click("#exitApi");
+    await page.click("#add");
+    await page.fill("[name=id]", "tts");
+    await page.fill("[name=name]", "Thai speech");
+    await page.selectOption("#interface", "speech");
+    assert.equal(await page.inputValue("[name=backend]"), "http");
+    await page.fill("[name=port]", "18601");
+    await page.fill("[name=aliases]", "makham-tts");
+    await page.fill("[name=model]", "makham-tts");
+    await page.click("#save");
+    await page.click("#add");
+    await page.fill("[name=id]", "det");
+    await page.fill("[name=name]", "Object detector");
+    await page.selectOption("#interface", "detection");
+    assert.equal(await page.inputValue("[name=backend]"), "http");
+    await page.fill("[name=port]", "18602");
+    await page.fill("[name=aliases]", "rtdetr-r18vd");
+    await page.fill("[name=model]", "rtdetr-r18vd");
+    await page.click("#save");
+    await page.waitForSelector("#rows .item:nth-child(4)");
+    await action(2, "API");
+    assert(
+      (await page.textContent("#endpoint")).endsWith("/v1/audio/speech"),
+    );
+    await page.click("#exitApi");
+    await action(3, "API");
+    assert(
+      (await page.textContent("#endpoint")).endsWith("/v1/detections"),
+    );
+    await page.waitForSelector("#detectHelper", { state: "visible" });
+    assert(
+      await page.evaluate(
+        () =>
+          document.querySelector(".apiBody").scrollWidth <=
+          document.querySelector(".apiBody").clientWidth,
+      ),
+    );
+    await page.click("#exitApi");
     await page.click("#lock");
     await page.waitForSelector("#login");
     await page.waitForSelector("html[data-theme=dark]");

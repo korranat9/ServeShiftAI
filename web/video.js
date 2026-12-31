@@ -9,19 +9,19 @@ function videoOperations(id) {
       path: base + "/prompt",
       studio: true,
       input: {
-        summary: "Wan 2.2 · Generate a video with optional Thai speech",
+        summary: "ComfyUI · Submit the approved workflow",
         body: { prompt: wanGraph },
       },
     },
     {
       method: "GET",
       path: base + "/workflow",
-      input: { summary: "Get the approved ComfyUI graph" },
+      input: { summary: "Get the approved ComfyUI graph and bounds" },
     },
     {
       method: "GET",
       path: base + "/queue",
-      input: { summary: "Show active render IDs and gateway backlog" },
+      input: { summary: "Show active render IDs, backlog and archive usage" },
     },
     {
       method: "GET",
@@ -34,10 +34,15 @@ function videoOperations(id) {
       input: { summary: "Look up a prompt ID" },
     },
     {
+      method: "DELETE",
+      path: base + "/history/{id}",
+      input: { summary: "Delete an archived render" },
+    },
+    {
       method: "GET",
       path: base + "/view",
       input: {
-        summary: "Preview a completed MP4",
+        summary: "Preview an archived output",
         query: [{ name: "filename", required: true, example: "prompt-id.mp4" }],
       },
     },
@@ -96,8 +101,9 @@ function clearClip() {
   $("clip").pause();
   $("clip").removeAttribute("src");
   $("clip").load();
+  $("stillClip").removeAttribute("src");
   $("downloadClip").removeAttribute("href");
-  $("clip").hidden = $("downloadClip").hidden = true;
+  $("clip").hidden = $("stillClip").hidden = $("downloadClip").hidden = true;
 }
 function closeVideo() {
   videoSession?.abort();
@@ -115,15 +121,38 @@ function closeVideo() {
 function openVideo() {
   videoSession = new AbortController();
   $("renders").hidden = false;
+  loadWorkflowMeta();
   refreshRenders();
 }
-async function videoRequest(path, signal, body) {
+async function loadWorkflowMeta() {
+  const signal = videoSession.signal;
+  try {
+    const data = await (await videoRequest("workflow", signal)).json();
+    if (signal.aborted || !data.workflow) return;
+    if (data.workflow.name !== "Wan 2.2 · Thai narration") {
+      operations[0].studio = false;
+      operations[0].input.summary = data.workflow.name;
+      operations[0].input.body = { prompt: data.prompt };
+      if (currentOperation === operations[0]) {
+        $("studio").hidden = true;
+        $("bodyLabel").hidden = false;
+        $("execute").textContent = "Submit workflow";
+        $("routeSummary").textContent = data.workflow.name;
+        $("payload").value = JSON.stringify({ prompt: data.prompt }, null, 2);
+        previewRequest();
+      }
+    }
+  } catch {
+    /* Fall back to default embedded template. */
+  }
+}
+async function videoRequest(path, signal, body, method) {
   const res = await fetch("/comfy/" + selectedService.id + "/" + path, {
-    method: body ? "POST" : "GET",
+    method: method || (body ? "POST" : "GET"),
     body: body && JSON.stringify(body),
     headers: {
       Authorization: "Bearer " + accessKey,
-      "Content-Type": "application/json",
+      ...(body ? { "Content-Type": "application/json" } : {}),
     },
     redirect: "error",
     signal,
@@ -132,31 +161,73 @@ async function videoRequest(path, signal, body) {
   return res;
 }
 async function showClip(response, signal) {
+  const type = response.headers.get("content-type")?.split(";")[0] || "video/mp4";
   const blob = await response.blob();
   if (signal.aborted) return;
   clearClip();
   mediaUrl = URL.createObjectURL(blob);
-  $("clip").src = $("downloadClip").href = mediaUrl;
-  $("downloadClip").download = selectedService.id + ".mp4";
-  $("clip").hidden = $("downloadClip").hidden = false;
-  $("clip").scrollIntoView({ block: "nearest" });
+  const ext =
+    {
+      "image/png": "png",
+      "image/webp": "webp",
+      "image/jpeg": "jpg",
+      "video/mp4": "mp4",
+    }[type] || "mp4";
+  $("downloadClip").href = mediaUrl;
+  $("downloadClip").download = selectedService.id + "." + ext;
+  $("downloadClip").textContent = type.startsWith("image/")
+    ? "Download image"
+    : "Download MP4";
+  $("downloadClip").hidden = false;
+  if (type.startsWith("image/")) {
+    $("stillClip").src = mediaUrl;
+    $("stillClip").hidden = false;
+    $("stillClip").scrollIntoView({ block: "nearest" });
+  } else {
+    $("clip").src = mediaUrl;
+    $("clip").hidden = false;
+    $("clip").scrollIntoView({ block: "nearest" });
+  }
+}
+function outputFile(job) {
+  for (const out of Object.values(job.outputs || {})) {
+    for (const items of Object.values(out || {})) {
+      if (Array.isArray(items) && items[0]?.filename) return items[0].filename;
+    }
+  }
+  return job.prompt_id + ".mp4";
 }
 async function refreshRenders() {
   const signal = videoSession.signal;
   clearTimeout(renderTimer);
   let delay = 2000;
   try {
-    const jobs = Object.values(
-      await (await videoRequest("history", signal)).json(),
-    ).sort((a, b) => b.created - a.created);
+    const [histRes, queueRes] = await Promise.all([
+      videoRequest("history", signal),
+      videoRequest("queue", signal).catch(() => null),
+    ]);
+    const jobs = Object.values(await histRes.json()).sort(
+      (a, b) => b.created - a.created,
+    );
+    const queue = queueRes ? await queueRes.json() : null;
     if (signal.aborted) return;
     const running = jobs.some((job) => job.status.status_str === "running");
     delay = running ? 1500 : 10000;
-    $("renderNote").textContent = running
-      ? "Rendering continues if you close this window."
-      : jobs.length
-        ? "Select a completed render to preview or download."
-        : "No renders yet.";
+    const archive = queue?.archive;
+    const usage =
+      archive && archive.stored_bytes > 0
+        ? " · Archive " +
+          (archive.stored_bytes / 1048576).toFixed(1) +
+          " / " +
+          Math.round(archive.max_bytes / 1048576) +
+          " MiB"
+        : "";
+    $("renderNote").textContent =
+      (running
+        ? "Rendering continues if you close this window."
+        : jobs.length
+          ? "Select a completed render to preview or download."
+          : "No renders yet.") + usage;
     $("renderList").replaceChildren(
       ...jobs.map((job) => {
         const id = job.prompt_id,
@@ -165,7 +236,9 @@ async function refreshRenders() {
           ? "Step " + job.progress.value + " / " + job.progress.max
           : state === "narration_error"
             ? "Check the Thai text and clip length"
-            : state.replaceAll("_", " ");
+            : state === "expired"
+              ? "Expired by archive limit"
+              : state.replaceAll("_", " ");
         const row = node("div", "", "renderRow");
         row.append(
           pair(
@@ -173,30 +246,59 @@ async function refreshRenders() {
             id,
           ),
         );
-        if (state === "running" || state === "success")
-          row.append(
-            button(state === "running" ? "Interrupt" : "Preview", async () => {
+        const btns = node("div", "", "actions");
+        if (state === "running") {
+          btns.append(
+            button("Interrupt", async () => {
               try {
-                if (state === "running") {
-                  if (!confirm("Interrupt this render?")) return;
-                  await videoRequest("interrupt", signal, { prompt_id: id });
-                } else
-                  await showClip(
-                    await videoRequest(
-                      "view?filename=" + encodeURIComponent(id + ".mp4"),
-                      signal,
-                    ),
-                    signal,
-                  );
+                if (!confirm("Interrupt this render?")) return;
+                await videoRequest("interrupt", signal, { prompt_id: id });
               } catch (e) {
                 if (!signal.aborted) $("renderNote").textContent = e.message;
               }
             }),
           );
+        } else {
+          if (state === "success") {
+            const file = outputFile(job);
+            btns.append(
+              button("Preview", async () => {
+                try {
+                  await showClip(
+                    await videoRequest(
+                      "view?filename=" + encodeURIComponent(file),
+                      signal,
+                    ),
+                    signal,
+                  );
+                } catch (e) {
+                  if (!signal.aborted) $("renderNote").textContent = e.message;
+                }
+              }),
+            );
+          }
+          btns.append(
+            button("Delete", async () => {
+              try {
+                if (!confirm("Delete this render from the archive?")) return;
+                await videoRequest(
+                  "history/" + encodeURIComponent(id),
+                  signal,
+                  undefined,
+                  "DELETE",
+                );
+                refreshRenders();
+              } catch (e) {
+                if (!signal.aborted) $("renderNote").textContent = e.message;
+              }
+            }),
+          );
+        }
+        row.append(btns);
         return row;
       }),
     );
-  } catch (e) {
+  } catch {
     if (!signal.aborted)
       $("renderNote").textContent = "Could not load history. Retrying.";
   }

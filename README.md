@@ -40,7 +40,8 @@ controlled test child. Start without `--demo` for an empty new registry.
 | --- | --- |
 | Model discovery and Chat Completions | OpenAI-compatible subset including SSE. No hosted API key required. |
 | Responses and Embeddings | Stateless JSON or SSE responses, and model-specific embedding formats. |
-| ComfyUI video | Edit a Wan scene, add optional Thai narration, watch progress and retrieve a finished MP4. |
+| Speech and Detection | Standalone `/v1/audio/speech` audio streaming and `/v1/detections` inline-image detection. |
+| ComfyUI workflows | Operator-reviewed video or image graphs (built-in Wan 2.2 + Thai narration or `--workflows`), WebSocket progress and bounded SQLite retention. |
 | Dashboard and CLI | Start, stop, probe, drain, return to auto, edit the registry and watch host resources. |
 | Custom APIs | Import OpenAPI or Swagger, select paths or add a route manually. Mock JSON or forward to a trusted local backend. |
 | Shared scheduling | CPU, RAM and atomic per-device VRAM budgets, priority aging, bounded queues and idle release. |
@@ -52,7 +53,7 @@ The [Basalt and Muse Glimmer walkthrough](docs/basalt.md) covers a real 30B mode
 
 Open **API** beside an AI service to see its full URL, authorize with a client token, run an example request or copy cURL. The [API explorer guide](docs/explorer.md) explains separate upstream credentials and downloadable OpenAPI descriptions.
 
-The [multimedia walkthrough](docs/video.md) adds Wan 2.2, MakHamTTS and multilingual E5. Choose **Video** for the guided editor. You can close the tab, let the render finish and return to **Recent renders** after the chat model has reclaimed both GPUs.
+The [multimedia walkthrough](docs/video.md) adds Wan 2.2, standalone MakHamTTS speech, RT-DETR object detection, multilingual E5, custom ComfyUI image workflows and bounded archive retention. Choose **Video** for the guided editor or **API** to test speech, detection, embeddings and chat. You can close the tab, let a render finish and return to **Recent renders** after the chat model has reclaimed both GPUs.
 
 ## Project map
 

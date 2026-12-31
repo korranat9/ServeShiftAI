@@ -20,4 +20,4 @@ Opt-in live admission combines stable device identities, per-device memory and m
 
 An explicitly enabled [idle worker](idle.md) can use spare capacity. It declares whether it may yield. The scheduler checks release and applies a grace period before resuming. Wallets, mining logic, profitability decisions and marketplace commitments stay outside the product.
 
-Native routes include Embeddings, stateless Responses and a bounded ComfyUI workflow. A render retains its reservation through MP4 archival. General speech, detection and reranking adapters remain future work.
+Native routes include Embeddings, stateless Responses, standalone Speech, inline-image Detection and operator-reviewed ComfyUI image or video workflows. A render retains its reservation through archival, and SQLite archive usage is bounded by job count and byte caps. Audio transcription, arbitrary client-authored graphs and reranking adapters remain future work.

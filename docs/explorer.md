@@ -9,7 +9,7 @@ has no inference route. **Test** checks readiness without launching the engine.
 2. Choose **API** beside a service and select an operation. Read its method and full URL. **Copy URL** copies the current parameter values.
 3. Enter your inference token under **Gateway · HTTP Bearer** and press **Authorize**. The gateway verifies it with `GET /v1/models`. The admin token cannot authorize inference.
 4. For an authenticated upstream, choose the declared scheme and enter separate credentials. Only the upstream can validate those credentials.
-5. Review path and query fields, edit the JSON body and select **Try it out**. Live requests can change upstream state. You can cancel an in-flight request. Inspect the HTTP status, media type, elapsed time and response. An SSE response appears as events arrive. The console truncates large previews and cancels the reader at 256,000 characters.
+5. Review path and query fields, edit the JSON body (or pick a local image file on `POST /v1/detections`, encoded in the browser as a base64 data URI) and select **Try it out**. Live requests can change upstream state. You can cancel an in-flight request. Inspect the HTTP status, media type, elapsed time and response. An SSE response appears as events arrive, audio responses render an inline player with a download link, and archived ComfyUI videos or images open in **Recent renders**. The console truncates large text previews and cancels the reader at 256,000 characters.
 6. Expand **cURL example** to copy the call. It uses environment variables for credentials. The body, query values and URL are included. Keep private data out of examples and transcripts.
 7. Log out of the request editor or close it to discard credentials. **Lock console** clears the administrator session.
 

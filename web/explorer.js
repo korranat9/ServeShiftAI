@@ -6,9 +6,11 @@ let selectedService,
   currentOperation,
   accessKey = "",
   runController,
-  authController;
-const verbHasBody = (method) =>
-  ["POST", "PUT", "PATCH", "DELETE"].includes(method);
+  authController,
+  audioUrl;
+const SAMPLE_PNG_URI =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const verbHasBody = (method) => ["POST", "PUT", "PATCH"].includes(method);
 const chatTemplate = (model) => ({
   model,
   messages: [
@@ -48,6 +50,25 @@ function exploreService(spec, video = false) {
                       "passage: a quiet river at dawn",
                     ],
                     encoding_format: "float",
+                  }),
+                ];
+              if (spec.protocol === "speech")
+                return [
+                  operation("audio/speech", "Synthesize speech", {
+                    model: alias,
+                    input: "สวัสดีตอนเช้าครับ",
+                    voice: "female",
+                    response_format: "wav",
+                    speed: 1.0,
+                  }),
+                ];
+              if (spec.protocol === "detection")
+                return [
+                  operation("detections", "Detect objects in an image", {
+                    model: alias,
+                    image: SAMPLE_PNG_URI,
+                    threshold: 0.5,
+                    max_detections: 20,
                   }),
                 ];
               const list = [
@@ -95,8 +116,18 @@ function exploreService(spec, video = false) {
   apiDialog.showModal();
   apiDialog.querySelector(".apiBody").scrollTop = 0;
 }
+function clearAudio() {
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
+  audioUrl = null;
+  $("audioClip").pause();
+  $("audioClip").removeAttribute("src");
+  $("audioClip").load();
+  $("downloadAudio").removeAttribute("href");
+  $("audioPreview").hidden = true;
+}
 function resetAuthorization() {
   closeVideo();
+  clearAudio();
   authController?.abort();
   runController?.abort();
   accessKey = "";
@@ -205,7 +236,14 @@ function renderOperation() {
   for (const q of input.query || [])
     parameter(q.name, "query", q.required, q.example);
   $("payload").value = JSON.stringify(input.body ?? {}, null, 2);
-  $("bodyLabel").hidden = !!op.studio || !verbHasBody(op.method);
+  const showBody =
+    !op.studio &&
+    (verbHasBody(op.method) ||
+      (op.method === "DELETE" && input.body !== undefined));
+  $("bodyLabel").hidden = !showBody;
+  $("detectHelper").hidden = op.path !== "/v1/detections";
+  $("detectFile").value = "";
+  clearAudio();
   $("studio").hidden = !op.studio;
   $("execute").textContent = op.studio ? "Generate video" : "Try it out";
   if (op.studio) setupStudio();
@@ -312,6 +350,28 @@ function upstreamHeaders() {
   }
   throw Error("Unsupported security scheme.");
 }
+$("detectFile").onchange = () => {
+  const file = $("detectFile").files[0];
+  if (!file) return;
+  $("apiError").textContent = "";
+  if (file.size > 6 * 1024 * 1024) {
+    $("apiError").textContent = "Image exceeds 6 MiB base64 payload budget.";
+    $("detectFile").value = "";
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse($("payload").value || "{}");
+      data.image = reader.result;
+      $("payload").value = JSON.stringify(data, null, 2);
+      previewRequest();
+    } catch {
+      $("apiError").textContent = "Check the JSON request body first.";
+    }
+  };
+  reader.readAsDataURL(file);
+};
 $("apiForm").onsubmit = async (event) => {
   event.preventDefault();
   $("apiError").textContent = "";
@@ -336,13 +396,16 @@ $("apiForm").onsubmit = async (event) => {
       ...upstreamHeaders(),
     };
     let body;
-    if (verbHasBody(method) && $("payload").value.trim()) {
+    if (!$("bodyLabel").hidden && $("payload").value.trim()) {
       body = $("payload").value;
       try {
         JSON.parse(body);
       } catch {
         throw Error("Check the JSON request body.");
       }
+      headers["Content-Type"] = "application/json";
+    } else if (currentOperation.studio && $("payload").value.trim()) {
+      body = $("payload").value;
       headers["Content-Type"] = "application/json";
     }
     if (
@@ -358,6 +421,7 @@ $("apiForm").onsubmit = async (event) => {
     $("responseBody").textContent = "";
     timing();
     timer = setInterval(timing, 200);
+    clearAudio();
     const res = await fetch(url, {
       headers,
       method,
@@ -368,9 +432,35 @@ $("apiForm").onsubmit = async (event) => {
     });
     const type = res.headers.get("content-type")?.split(";")[0] || "";
     code = "HTTP " + res.status + " · " + type;
-    if (type === "video/mp4" && res.ok) {
+    if (
+      (type === "video/mp4" || type.startsWith("image/")) &&
+      res.ok &&
+      selectedService.protocol === "comfy"
+    ) {
       await showClip(res, request.signal);
-      $("responseBody").textContent = "Video loaded in Recent renders.";
+      $("responseBody").textContent = "Output loaded in Recent renders.";
+      return;
+    }
+    if (type.startsWith("audio/") && res.ok) {
+      const blob = await res.blob();
+      if (request.signal.aborted) return;
+      clearAudio();
+      audioUrl = URL.createObjectURL(blob);
+      const ext =
+        {
+          "audio/wav": "wav",
+          "audio/mpeg": "mp3",
+          "audio/ogg": "ogg",
+          "audio/opus": "opus",
+          "audio/aac": "aac",
+          "audio/flac": "flac",
+          "audio/pcm": "pcm",
+        }[type] || "bin";
+      $("audioClip").src = $("downloadAudio").href = audioUrl;
+      $("downloadAudio").download = selectedService.id + "." + ext;
+      $("audioPreview").hidden = false;
+      $("responseBody").textContent =
+        "Synthesized audio (" + blob.size + " bytes · " + type + ").";
       return;
     }
     const reader = res.body?.getReader();

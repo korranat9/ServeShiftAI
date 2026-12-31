@@ -4,6 +4,7 @@ pub mod contract;
 pub mod contract_input;
 pub mod jobs;
 pub mod resources;
+pub mod workflows;
 use anyhow::{Result, ensure};
 use resources::{Budget, Request};
 use rusqlite::Connection;
@@ -56,6 +57,8 @@ pub enum Protocol {
     Chat,
     ChatResponses,
     Embeddings,
+    Speech,
+    Detection,
     Comfy,
 }
 
@@ -317,5 +320,45 @@ mod tests {
         drop(db);
         assert_eq!(Store::open(&path)?.load()?.revision, 1);
         Ok(())
+    }
+
+    #[test]
+    fn speech_and_detection_protocols_require_live_backends_and_aliases() {
+        let base = |protocol, backend, port| Service {
+            protocol,
+            idle: None,
+            id: "svc".into(),
+            name: "Media".into(),
+            enabled: true,
+            aliases: vec!["media-v1".into()],
+            model: "media-v1".into(),
+            operations: vec![],
+            backend,
+            port,
+            readiness: "/health".into(),
+            slots: 1,
+            resources: Request::default(),
+            priority: 2,
+            concurrency: 1,
+            queue_ms: 5000,
+            startup_ms: 5000,
+            idle_ms: 1000,
+            stop_ms: 1000,
+        };
+        for protocol in [Protocol::Speech, Protocol::Detection] {
+            let valid = Catalog {
+                revision: 0,
+                services: vec![base(protocol, Backend::Http, 18600)],
+                budget: Budget::default(),
+            };
+            assert!(validate(&valid, &Profiles::new(), 2, 8484).is_ok());
+
+            let mock = Catalog {
+                revision: 0,
+                services: vec![base(protocol, Backend::Mock, 0)],
+                budget: Budget::default(),
+            };
+            assert!(validate(&mock, &Profiles::new(), 2, 8484).is_err());
+        }
     }
 }
