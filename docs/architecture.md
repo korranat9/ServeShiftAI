@@ -1,0 +1,36 @@
+# Architecture
+
+One daemon hosts an HTTP boundary and a single scheduling authority. Integrations do not need a cluster, a GPU driver or a separate control-plane deployment.
+
+```mermaid
+flowchart LR
+    App --> API[Model discovery and chat]
+    Web[Local dashboard] --> Admin[Admin API]
+    Admin --> Registry[(SQLite)]
+    Admin --> Planner[Admission and leases]
+    API --> Planner
+    Planner --> Lifecycle[Mock, HTTP or child controller]
+    Lifecycle --> Backend[Local engine]
+    API -->|request with lease| Backend
+```
+
+| Boundary | Owns | Must never own |
+| --- | --- | --- |
+| registry | Validated service definitions, aliases, revision and persistence | Launching workloads |
+| runtime | Priority, waiting, reservations, readiness and release | HTTP payloads or credentials |
+| daemon | Routing, auth, streaming, operator surface | Independent resource decisions per client |
+| web | Service editing and status | Launch permissions or persistent credentials |
+
+Dependencies flow from daemon to runtime to registry. The registry also exposes the shared service contract to daemon. A separate adapter should not need to duplicate admission rules.
+
+## Invariants for reviewers
+
+1. Reserve all requested slots in one decision. Count starting and draining services against capacity.
+2. Never start the same service twice while its previous launch or shutdown is unresolved.
+3. A request owns a lease until the final response byte, error or cancellation. Dropping the lease releases concurrency.
+4. Never terminate an externally managed process. For managed children, target only the handle created by the current daemon.
+5. An unavailable device or ambiguous service state cannot justify another launch.
+6. A registry revision is a complete snapshot. Stale editors must reload.
+7. Authentication and request limits precede admission. No secret or prompt belongs in logs or dashboards.
+
+See [ADR 0001](adr/0001-foundation.md) for the initial design.
