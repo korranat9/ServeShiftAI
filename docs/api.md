@@ -30,7 +30,7 @@ implemented. Disable client-side retries when testing non-idempotent work.
 
 | Method | Route | Result |
 | --- | --- | --- |
-| GET | `/admin/status` | Current catalog, states, starts, active counts, simulated capacity, reservations and waiting tickets. |
+| GET | `/admin/status` | Current catalog, states, starts, active counts, configured capacity, reservations and waiting tickets. |
 | PUT | `/admin/catalog` | Replace the whole registry using its current revision. Returns the new revision. |
 | POST | `/admin/services/{id}/drain` | 202 for an idle ready service. Poll until cold. No force-kill option. |
 
@@ -44,7 +44,7 @@ returns 409. Changing unrelated cold definitions is allowed.
 | Field | Meaning |
 | --- | --- |
 | id, name | Unique ID up to 48 ASCII letters, digits, underscores or hyphens. Display name up to 96 bytes. |
-| enabled, aliases, model | Enabled flag, 1–16 globally unique aliases, upstream model identifier. Aliases are case-sensitive. |
+| enabled, aliases, model | For chat, enabled flag, 1–16 globally unique aliases, upstream model identifier. Aliases are case-sensitive. |
 | backend, port | mock uses 0, http uses a trusted loopback port, process must match a local profile. HTTP ports must be at least 1024. |
 | readiness | Absolute local HTTP path such as /health. No full URLs or traversal. |
 | slots, concurrency | Integer reservations up to daemon capacity, 1–128 active requests per service. |
@@ -62,3 +62,58 @@ server has started a stream, a transport error ends it instead of inventing
 another response. Check status for `startup_timeout`, `launch_failed`,
 `child_exited`, `port_in_use` or `stop_failed`. A failed stop quarantines its
 reservation for manual inspection. Never assume it is safe to reuse a real GPU.
+
+## Custom operations
+
+Client requests use `/services/{id}/{path}` and the inference token.
+Set `aliases` to an empty array, `model` to an empty string and `operations`
+to a nonempty reviewed list. Each record has this shape.
+
+```json
+{"method":"GET","path":"/jobs/{id}","status":200,"example":{"status":"ready"}}
+```
+
+Only GET, POST, PATCH, PUT and DELETE are registered. Paths are absolute
+and at most 512 bytes. Each literal or parameter value is one ASCII segment
+of letters, digits, hyphens, underscores, periods or tildes. Traversal,
+encoded segments and extra slashes are rejected. A literal beats a template
+for mock responses. Duplicate method and template shapes are invalid.
+Unregistered operations fail before admission. A mock returns the saved JSON
+or an empty 204/205. HTTP and managed controllers remove the service prefix,
+preserve the query and body, and forward only Accept and Content-Type from
+the client headers. The 8 MiB request limit and streaming rules still apply.
+
+`POST /admin/openapi` accepts raw UTF-8 JSON or YAML up to 512 KiB.
+Supported inputs are Swagger 2.0 and OpenAPI 3.0.x or 3.1.x. It returns route
+candidates only. The compiler uses the lowest explicit numeric 2xx response,
+JSON examples or a bounded subset of schema properties, defaults, enums and
+primitive types. Unsupported schema constructs can produce empty objects.
+Only local JSON pointers are resolved. Server URLs, base paths, security
+schemes and extensions never configure connections. Review paths explicitly.
+No request schema validation or asynchronous job tracking is implied.
+Maximum 64 operations per service, 16 KiB per example and 256 KiB combined
+examples per preview.
+
+## Controls and capacity
+
+`POST /admin/services/{id}/{action}` accepts `start`, `auto`, `stop`,
+`drain` or `probe`. Probe returns JSON with `ready` and `synthetic`. Other
+commands return 202 on acceptance. Start can return 409 when placement fails.
+See [operator controls](operator.md) for persistence and lifecycle semantics.
+
+`GET /admin/status` includes nullable `host` samples, `free` admission budgets,
+`profiles` mapping approved IDs to ports, service `pinned` flags, assigned
+`devices` and `blocked_by` for unavailable cold services. GPU samples report
+UUID, name, total and free MiB, utilization, temperature, fan and watts where
+available. A missing sample or sensor is distinct from a zero reading.
+
+This fragment illustrates the global `budget` and a service's nested
+`resources`. Edit them at their respective levels of an exported catalog.
+Legacy registries load with simulated defaults and zero resource requests.
+
+```json
+{
+  "budget": {"live":false,"cpu_threads":12,"ram_mib":49152,"gpus":{"gpu-a":14336,"gpu-b":14336}},
+  "resources": {"cpu_threads":4,"ram_mib":8192,"gpu_count":1,"vram_mib":6144,"gpu_ids":["gpu-a"],"exclusive":false}
+}
+```

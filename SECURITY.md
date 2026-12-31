@@ -5,3 +5,13 @@ Only the development branch main receives fixes. This preview has no production 
 Use a dedicated unprivileged user, private state directory and loopback networking. Keep the administrative surface off public networks. Protect local launch profiles as executable code. Use separate high-entropy client and administrator credentials. Do not store tokens in model names, arguments or URLs. Treat all registered engines as trusted recipients of requests.
 
 Mock resource slots cannot protect a real device from contention. A loopback socket alone does not identify its owner. Never put untrusted users or engines in the same trust boundary as local administrative access.
+
+Review every imported operation as a capability granted to all inference
+clients. A path can mutate data even on a loopback service. Do not register
+administrative endpoints or secrets in examples. Examples are stored in the
+registry and included in exports. The importer ignores server URLs and resolves
+only local schema pointers. Treat exported hardware identifiers as private.
+
+Live measurements are advisory. They cannot prevent external allocations,
+enforce CPU quotas or constrain an uncooperative process. A managed program
+can execute in simulation mode. Use the mock controller for synthetic work.

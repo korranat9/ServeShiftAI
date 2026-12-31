@@ -4,9 +4,11 @@ One daemon hosts an HTTP boundary and a single scheduling authority. Integration
 
 ```mermaid
 flowchart LR
-    App --> API[Model discovery and chat]
+    App --> API[Models, chat and custom routes]
     Web[Local dashboard] --> Admin[Admin API]
-    Admin --> Registry[(SQLite)]
+    CLI --> Admin
+    Planner --> Registry[(SQLite)]
+    Sampler[Host and GPU measurements] --> Planner
     Admin --> Planner[Admission and leases]
     API --> Planner
     Planner --> Lifecycle[Mock, HTTP or child controller]
@@ -25,7 +27,7 @@ Dependencies flow from daemon to runtime to registry. The registry also exposes 
 
 ## Invariants for reviewers
 
-1. Reserve all requested slots in one decision. Count starting and draining services against capacity.
+1. Reserve all requested slots, CPU threads, RAM and device memory in one decision. Count starting and draining services against capacity.
 2. Never start the same service twice while its previous launch or shutdown is unresolved.
 3. A request owns a lease until the final response byte, error or cancellation. Dropping the lease releases concurrency.
 4. Never terminate an externally managed process. For managed children, target only the handle created by the current daemon.
@@ -33,4 +35,4 @@ Dependencies flow from daemon to runtime to registry. The registry also exposes 
 6. A registry revision is a complete snapshot. Stale editors must reload.
 7. Authentication and request limits precede admission. No secret or prompt belongs in logs or dashboards.
 
-See [ADR 0001](adr/0001-foundation.md) for the initial design.
+See [ADR 0001](adr/0001-foundation.md) for the initial design, [ADR 0002](adr/0002-lifecycle-and-admission.md) for lease ownership and [ADR 0003](adr/0003-placement.md) for live placement.

@@ -82,6 +82,8 @@ loopback port. The child gets a minimal PATH and no inherited secrets.
 Shell interpolation, daemonizing backends, descendants that outlive the direct
 child and third-party credentials are outside this preview's contract.
 
+See the [operator guide](operator.md) for CLI commands, importing APIs, live telemetry and GPU selection.
+
 ## Troubleshooting
 
 | Symptom | Check |

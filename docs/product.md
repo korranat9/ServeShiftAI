@@ -12,9 +12,11 @@ A service can be observed through HTTP or started using a trusted operator profi
 
 A long conversation may include tools, images or structured output. The gateway should preserve the supported upstream contract. During a cold start, it must avoid invented model output. A client disconnect should abandon queued work and release active request accounting. A backend error must not cause a second submission of the same work.
 
-## Beyond the first release
+## Resource admission
 
-Real resource admission will combine stable device identities, per-device memory and measured headroom with host CPU and RAM limits. Two 16 GiB cards cannot satisfy a 32 GiB single-device requirement. A two-device job must acquire both devices together. Running requests and external clients are protected.
+Opt-in live admission combines stable device identities, per-device memory and measured headroom with host CPU and RAM limits. Two 16 GiB cards cannot satisfy a 32 GiB single-device requirement. A two-device job must acquire both devices together. Running requests and external clients are protected.
+
+## Beyond the first release
 
 A future, explicitly enabled idle service can make spare capacity useful. It must be registered and declare safe interruption or a non-preemptible lease. The scheduler must verify release and apply grace periods before resuming. Wallets, mining logic, profitability decisions and marketplace commitments stay outside the product.
 

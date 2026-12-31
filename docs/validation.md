@@ -5,7 +5,7 @@
 From the repository root run the following on a Unix development machine.
 The Python contract tests require only the standard library. They bind ephemeral
 loopback ports, create private temporary registries and clean up their own
-foreground children. They never use an existing model, a cloud account or a GPU.
+foreground children. They never submit work to an existing model, cloud account or GPU. Host sampling may query NVIDIA metrics.
 
 ```sh
 cargo fmt --all --check
@@ -70,3 +70,27 @@ The difference of medians is descriptive. Process scheduling, connection
 reuse, thermal conditions and background activity can change it. A zero
 sample of CPU ticks can reflect timer resolution. The timings include no
 token generation, weights, accelerator initialization or device operations.
+
+## Optional console and hardware checks
+
+Run `python3 tests/dashboard.py` after building, with Chrome and Node.js
+available and `playwright-core` resolvable by Node. For an isolated install,
+use `npm install --prefix .local/browser playwright-core` and set
+`NODE_PATH=$PWD/.local/browser/node_modules`. The test starts its own daemon.
+It checks system theme following, persistence, route selection, manual routes,
+resource editing, lifecycle buttons, mobile layout and locking. Setting
+`DOC_SCREENSHOTS=1` substitutes synthetic host metrics and regenerates both
+documentation images.
+
+On a Linux workstation with two NVIDIA GPUs and the standard driver utility
+at `/usr/bin/nvidia-smi`, run `python3 tests/live_admission.py`. This separate
+test reads actual telemetry, pins a synthetic service per device using its
+UUID, releases one and checks the other's state. It requires enough measured
+free memory. No CUDA allocation or GPU setting change occurs.
+
+A Linux debug run of revision `ba421e7` passed 14 Rust tests, 11 gateway
+checks and the two-device admission check. The measured fixture cold call took
+264 ms. Across 50 warm pairs the direct median was 0.447 ms and the gateway
+median was 1.111 ms. Idle gateway RSS was 13,004 KiB. The three-second CPU
+sample was 0.333% of one core and excludes the NVIDIA utility subprocess.
+This is a single development run. Repeat before comparing deployments.

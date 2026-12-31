@@ -12,11 +12,17 @@ See the [validation guide](validation.md) for reproducible checks and their limi
 
 ## Phase 2 · Physical resources
 
-Add a Linux NVIDIA provider behind a stable identity boundary. Model per-device headroom, exclusive and shared leases, host budgets and external occupation. Prove atomic multi-GPU admission. Reconcile after failures and machine restart. Add opt-in idle tasks, pause and verified handoff. A job on one card must leave unrelated work on another card alone.
+- [x] Read CPU, RAM and NVIDIA metrics, expose them through the dashboard and CLI and support configurable per-device headroom.
+- [x] Verify shared and exclusive reservations, CPU and RAM limits, atomic multi-GPU placement and targeted eviction with mocks.
+- [x] Exercise admission on two real NVIDIA devices using synthetic services and measured availability.
+- [ ] Verify CUDA device binding, workload memory growth, release latency and external pressure with isolated foreground engines.
+- [ ] Reconcile after failures and machine restart. Add opt-in idle tasks, manual pause, non-preemptible leases and verified handoff. Prove an unrelated task on another card survives.
 
 ## Phase 3 · Protocols and asynchronous work
 
-Extend only where the target backend can honor the contract. Cover embeddings, Responses, native HTTP services, ComfyUI queues, WebSockets, speech and detection. Preserve job IDs across disconnects, status checks, crash recovery and output retrieval.
+- [x] Import a bounded OpenAPI and Swagger subset, preview examples, publish selected mock routes or forward synchronous HTTP requests to trusted loopback services.
+- [ ] Verify native adapters for embeddings, Responses, ComfyUI queues, WebSockets, speech and detection with real backends.
+- [ ] Preserve job IDs across disconnects, status checks, crash recovery and output retrieval.
 
 ## Phase 4 · Distribution
 
