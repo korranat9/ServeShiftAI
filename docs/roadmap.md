@@ -54,12 +54,13 @@ See the [two-card exercise](basalt.md) and [worker ownership limits](adr/0004-id
 - [x] Snapshot live SQLite state and configuration, verify integrity and restore into a fresh directory. See `Gateway.test_live_snapshot_and_restore`.
 - [ ] Verify direct private HTTPS access with an explicit origin policy and passkey support.
 
-## Phase 7 · Model library
+## Phase 7 · Operator-managed models (complete)
+
+Operators choose model weights, quantization and inference engines, then configure the services they want to run. Existing package and CLI tools remain optional.
 
 - [x] Search approved service packages and compare requirements with configured CPU, RAM, slot and eligible GPU budgets.
 - [x] Inspect public Hugging Face revisions and license metadata, pin weight checksums and resume downloads from the operator CLI.
 - [x] Check common static ComfyUI model references in API graphs and workflow manifests offline.
-- [ ] Report progress and resume downloads directly in the dashboard.
 
 ## Phase 8 · Usage and operations
 

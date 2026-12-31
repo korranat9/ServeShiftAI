@@ -4,6 +4,8 @@ ServeShiftAI is an always-available front door to local AI services. Its first u
 
 ## An operator's view
 
+Choose and configure your model and inference engine. You can use an existing HTTP endpoint or prepare a launch profile. Downloading weights alone does not register a service.
+
 Register a service once. Give it a display name, model aliases, readiness check, capacity requirement, concurrency and queue limits, warm retention period and startup and shutdown deadlines. A client can discover an enabled model while the service is cold. The dashboard distinguishes discovery, residence and readiness. If another service owns the necessary resources, the client waits within a bound or receives an explicit error.
 
 A service can be observed through HTTP or started using a trusted operator profile. Ordinary inference clients cannot provide commands, environment variables, ports or upstream URLs. The product never assumes that an arbitrary operating system process can move to another GPU.
