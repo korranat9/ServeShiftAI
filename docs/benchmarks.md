@@ -84,3 +84,17 @@ Each session was denied on a different service and after sign-out.
 | E5, GPU 0 | 4827.67 | 9.353 | 10.800 |
 | RT-DETR, GPU 1 | 5007.65 | 25.367 | 28.782 |
 | MakHamTTS, CPU | 4506.66 | 630.973 | 661.394 |
+
+## Gateway soak
+
+Run `python3 tests/soak.py results --seconds 86400 --interval 30` in a
+fresh output directory. Each cycle issues a key, calls the demo service,
+checks administrative isolation, revokes the key and verifies idle state.
+Review progress with `python3 scripts/soak_report.py results/samples.jsonl`.
+Add `--require-seconds 86400` to require a completion record for a full day.
+A partial stream can also indicate an aborted run. Inspect the process exit
+status and logs before reporting success.
+
+The report compares the first and last tenth of available Linux RSS samples.
+Inspect the peak and largest sample gap as well. A change in resident memory
+alone cannot establish a leak. Platforms without procfs omit RSS statistics.
