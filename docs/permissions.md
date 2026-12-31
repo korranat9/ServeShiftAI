@@ -3,6 +3,8 @@
 ServeShiftAI runs as an unprivileged loopback daemon. Treat launch profiles,
 workflow templates and token files as security-critical local configuration.
 
+For a private installation, the [sample environment file](../packaging/serveshiftai.env.example) can remain comments only. Systemd still checks that the file exists. Set a recovery credential before starting on shared machines. See [first-run setup and upgrades](adr/0011-first-run.md).
+
 ## Filesystem ownership and modes
 
 | Path | Owner | Mode | Purpose |
@@ -11,7 +13,7 @@ workflow templates and token files as security-critical local configuration.
 | `/etc/serveshiftai/` | `root:serveshiftai` | `0750` | Trusted operator configuration directory |
 | `/etc/serveshiftai/profiles.json` | `root:serveshiftai` | `0640` | Approved executables and fixed arguments (read-only to daemon) |
 | `/etc/serveshiftai/workflows.json` | `root:serveshiftai` | `0640` | Approved ComfyUI workflow specs (read-only to daemon) |
-| `/etc/serveshiftai/tokens.env` | `root:serveshiftai` | `0640` | Distinct `SERVESHIFTAI_ADMIN_TOKEN` and `SERVESHIFTAI_API_TOKEN` |
+| `/etc/serveshiftai/tokens.env` | `root:serveshiftai` | `0640` | Optional distinct `SERVESHIFTAI_ADMIN_TOKEN` and `SERVESHIFTAI_API_TOKEN` |
 | `/var/lib/serveshiftai/` | `serveshiftai:serveshiftai` | `0700` | Private SQLite registry, lock file and bounded render archive |
 
 Never make `profiles.json`, `workflows.json` or the `serveshiftai` binary

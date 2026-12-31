@@ -4,10 +4,12 @@ Status: accepted. Supersedes the access model in ADR 0009.
 
 ## Setup
 
-1. Open the dashboard at `http://localhost:8484`. Under **Owner or legacy console access**, use the original administrator token once to provision accounts. Keep that token private for recovery.
+[ADR 0011](0011-first-run.md) updates first-run setup and browser inference.
+
+1. Open the dashboard at `http://localhost:8484`. Create the initial admin account. Existing installations can use the recovery credential to provision it.
 2. Open **Settings → Users & keys**. Create a username, select its role and choose **Set password**. Use a unique password of at least 12 characters. Share initial credentials privately and change the password on first use.
 3. In **Settings → Service access**, grant individual services or explicitly allow every current and future service. Both owner and admin can manage grants. Only the owner creates and resets other accounts.
-4. Lock the console. Sign in with the username and password. **Settings → Security & API keys** manages personal API keys, password changes, passkeys and authenticator codes. Copy new API keys immediately. Use an API key for clients or the service explorer. It cannot sign in to the dashboard.
+4. Lock the console. Sign in with the username and password. **Settings → Security & API keys** manages personal API keys, password changes, passkeys and authenticator codes. Copy new API keys immediately. Use an API key for external clients. The explorer uses the signed-in session. It cannot sign in to the dashboard.
 5. To add a passkey, enter the current password and confirm the browser prompt. One credential is supported per account. Remove it before replacement. For 2FA, enter the password, scan the QR code locally and confirm a six-digit authenticator code. Security changes sign out all sessions. Wait for a fresh code after enrollment.
 
 The passkey relying party is `localhost`. ServeShiftAI verifies the exact HTTP

@@ -53,8 +53,7 @@ Optionally pass `--profiles /absolute/path/profiles.json` to merge existing
 profiles or `--cache /absolute/path/models` to copy pinned files from
 `detector/` and `e5/` offline. The default HTTPS downloader requires
 `/usr/bin/curl`. Review the generated files, including ports 18691 and 18692.
-Keep the adapter scripts and interpreter in place. With both environment
-tokens set, include these options when starting the daemon.
+Keep the adapter scripts and interpreter in place. Include these options when starting the daemon.
 
 ```sh
 serveshiftai --profiles "$HOME/ssa-library/profiles.json" \

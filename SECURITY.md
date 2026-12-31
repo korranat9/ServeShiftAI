@@ -42,3 +42,9 @@ recovery mechanism outside account 2FA. Restrict access to it, the legacy
 inference token and database backups containing authenticator secrets.
 Archive isolation applies only at the gateway. Keep engine ports and output
 directories inaccessible to API users.
+
+Complete [first-run setup](docs/adr/0011-first-run.md) before sharing the
+gateway. Any local process with access to an unclaimed installation can claim
+it. On shared hosts supply the optional administrator credential on first
+launch to disable unauthenticated setup. Treat console sessions as secrets
+with both management and inference capabilities within their grants.

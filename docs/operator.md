@@ -1,8 +1,7 @@
 # Operating ServeShiftAI
 
 Start with the [local demo](quickstart.md). The browser and CLI both call the
-same loopback admin API. Both require the daemon's administrator credential.
-Client traffic uses a separate inference credential.
+same loopback admin API. Use an account for the dashboard. The CLI requires the optional administrator token on both daemon and client. External inference clients use personal API keys.
 
 See the [API explorer](explorer.md) for authenticated requests and the
 [idle guide](idle.md) for background work.

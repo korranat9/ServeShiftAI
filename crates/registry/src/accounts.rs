@@ -36,6 +36,7 @@ impl Accounts {
     pub fn open(path: &Path) -> Result<Self> {
         let db = Connection::open(path)?;
         db.execute_batch("PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS initial_setup(id INTEGER PRIMARY KEY CHECK(id=1));
 CREATE TABLE IF NOT EXISTS people(name TEXT PRIMARY KEY, role TEXT NOT NULL, enabled INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS access_keys(id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES people(name) ON DELETE CASCADE, scope TEXT NOT NULL, digest BLOB UNIQUE NOT NULL, issued INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS identities(
@@ -52,6 +53,61 @@ BEGIN DELETE FROM sessions WHERE uid=(SELECT uid FROM identities WHERE name=new.
 DELETE FROM sessions WHERE expires<=unixepoch();")?;
         Ok(Self(Arc::new(Mutex::new(db))))
     }
+    fn validate_name(name: &str) -> Result<()> {
+        ensure!(
+            (1..=48).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)),
+            "invalid name"
+        );
+        Ok(())
+    }
+    pub fn pending(&self) -> Result<bool> {
+        Ok(self.0.lock().unwrap().query_row(
+            "SELECT EXISTS(SELECT 1 FROM initial_setup) AND NOT EXISTS(SELECT 1 FROM people)",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn has_owner(&self) -> Result<bool> {
+        Ok(self.0.lock().unwrap().query_row(
+            "SELECT EXISTS(SELECT 1 FROM people WHERE role='owner')",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn seal(&self) -> Result<()> {
+        self.0
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM initial_setup", [])?;
+        Ok(())
+    }
+    /// Claim only a new, explicitly marked registry or an authenticated legacy installation.
+    pub fn bootstrap(&self, name: &str, hash: &str, digest: &[u8], legacy: bool) -> Result<()> {
+        Self::validate_name(name)?;
+        let mut db = self.0.lock().unwrap();
+        let tx = db.transaction()?;
+        let changed = tx.execute(
+            "INSERT INTO people(name,role,enabled)
+          SELECT ?1,'owner',1 WHERE NOT EXISTS(SELECT 1 FROM people WHERE role='owner')
+          AND (?2 OR (EXISTS(SELECT 1 FROM initial_setup) AND NOT EXISTS(SELECT 1 FROM people)))",
+            params![name, legacy],
+        )?;
+        ensure!(changed == 1, "setup closed");
+        tx.execute(
+            "UPDATE identities SET settings=? WHERE name=?",
+            params![json!({"password":hash}).to_string(), name],
+        )?;
+        tx.execute(
+            "INSERT INTO sessions SELECT ?,uid,unixepoch()+28800 FROM identities WHERE name=?",
+            params![digest, name],
+        )?;
+        tx.execute("DELETE FROM initial_setup", [])?;
+        tx.commit()?;
+        Ok(())
+    }
     pub fn lookup(&self, digest: &[u8]) -> Result<Option<Identity>> {
         let db = self.0.lock().unwrap();
         let row=db.query_row(
@@ -62,7 +118,7 @@ DELETE FROM sessions WHERE expires<=unixepoch();")?;
         let Some((name, uid, role, scope, grants)) = row else {
             return Ok(None);
         };
-        let services = if role == "admin" {
+        let services = if matches!(role.as_str(), "admin" | "owner") {
             None
         } else {
             grants.map(|v| serde_json::from_str(&v)).transpose()?
@@ -77,7 +133,7 @@ DELETE FROM sessions WHERE expires<=unixepoch();")?;
     }
     pub fn policy(&self, name: &str, services: Option<Vec<String>>) -> Result<()> {
         let db = self.0.lock().unwrap();
-        ensure!(db.execute("UPDATE identities SET grants=? WHERE name=? AND name IN (SELECT name FROM people WHERE role!='admin')",params![services.map(|v|json!(v).to_string()),name])?==1,"invalid policy");
+        ensure!(db.execute("UPDATE identities SET grants=? WHERE name=? AND name IN (SELECT name FROM people WHERE role NOT IN ('admin','owner'))",params![services.map(|v|json!(v).to_string()),name])?==1,"invalid policy");
         Ok(())
     }
     pub fn security(&self, name: &str) -> Result<(String, String)> {
@@ -151,13 +207,7 @@ DELETE FROM sessions WHERE expires<=unixepoch();")?;
         Ok(json!({"users":users,"keys":keys}))
     }
     pub fn change(&self, action: &str, name: &str, role: &str, enabled: bool) -> Result<()> {
-        ensure!(
-            (1..=48).contains(&name.len())
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)),
-            "invalid name"
-        );
+        Self::validate_name(name)?;
         ensure!(
             matches!(role, "client" | "viewer" | "operator" | "admin"),
             "invalid role"
@@ -169,10 +219,10 @@ DELETE FROM sessions WHERE expires<=unixepoch();")?;
                 params![name, role, enabled],
             )?,
             "update" => db.execute(
-                "UPDATE people SET role=?2,enabled=?3 WHERE name=?1",
+                "UPDATE people SET role=?2,enabled=?3 WHERE name=?1 AND role!='owner'",
                 params![name, role, enabled],
             )?,
-            "delete" => db.execute("DELETE FROM people WHERE name=?", [name])?,
+            "delete" => db.execute("DELETE FROM people WHERE name=? AND role!='owner'", [name])?,
             "revoke" => db.execute("DELETE FROM access_keys WHERE id=?", [name])?,
             _ => 0,
         };

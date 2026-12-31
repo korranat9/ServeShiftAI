@@ -201,6 +201,7 @@ function protocolBadge(spec) {
 function render(s) {
   const canEdit = ["owner", "admin"].includes(s.role);
   $("personalPref").hidden = !s.session;
+  if (s.session) $("upgradePref").hidden = true;
   $("personalTitle").textContent = s.username || "My account";
   $("grantPref").hidden = !canEdit;
   $("accessPref").hidden = s.role !== "owner";
@@ -604,6 +605,10 @@ $("access").onsubmit = async (e) => {
   $("secret").value = "";
   $("accessError").textContent = "";
   await refresh();
+  if (snapshot?.role === "owner" && !snapshot.session) {
+    const result = await request("setup").catch(() => null);
+    $("upgradePref").hidden = !result?.available;
+  }
 };
 $("lock").onclick = () => {
   if (snapshot?.session)
@@ -1554,10 +1559,17 @@ $("budgetForm").onsubmit = async (e) => {
   }
 };
 
-// Keep the inference credential separate from the admin session.
+// Only signed-in accounts can use the dashboard session for inference.
+function inferenceAuth(key) {
+  return snapshot?.session && key === token
+    ? "Session " + token
+    : "Bearer " + key;
+}
 let chatModel, chatRequest;
 function openChat(model) {
   chatModel = model;
+  $("clientKey").disabled = snapshot.session;
+  $("clientKey").closest("label").hidden = snapshot.session;
   $("chatTitle").textContent = "Chat · " + model;
   $("answer").textContent = $("chatTime").textContent = "";
   $("tryChat").showModal();
@@ -1574,8 +1586,8 @@ function resetChat() {
 }
 $("chatForm").onsubmit = async (event) => {
   event.preventDefault();
-  const key = $("clientKey").value.trim();
-  if (key === token) {
+  const key = snapshot.session ? token : $("clientKey").value.trim();
+  if (!snapshot.session && key === token) {
     $("answer").textContent = "Use the separate inference token.";
     return;
   }
@@ -1593,7 +1605,7 @@ $("chatForm").onsubmit = async (event) => {
     const reply = await fetch("/v1/chat/completions", {
       method: "POST",
       headers: {
-        Authorization: "Bearer " + key,
+        Authorization: inferenceAuth(key),
         "Content-Type": "application/json",
       },
       signal: request.signal,
@@ -1720,7 +1732,9 @@ $("chatForm").onsubmit = async (event) => {
         }
         if (path) void refresh();
       } else if (view === "grants") {
-        for (const u of data.users.filter((u) => u.role !== "admin")) {
+        for (const u of data.users.filter(
+          (u) => !["admin", "owner"].includes(u.role),
+        )) {
           const row = node("section", "");
           row.append(pair(u.name, u.role));
           const all = node("input", "");
@@ -1765,6 +1779,16 @@ $("chatForm").onsubmit = async (event) => {
       } else {
         for (const u of data.users) {
           const row = node("section", "");
+          if (u.role === "owner" && snapshot.session) {
+            row.append(
+              pair(
+                u.name,
+                "Installation admin · Manage your credentials in Security & API keys",
+              ),
+            );
+            rows.append(row);
+            continue;
+          }
           const controls = node("div", "", "actions"),
             sel = node("select", "");
           sel.setAttribute("aria-label", "Role for " + u.name);
@@ -1784,7 +1808,8 @@ $("chatForm").onsubmit = async (event) => {
               update(u.role, !u.enabled),
             ),
           );
-          if (u.role !== "viewer")
+          if (u.role === "owner") controls.replaceChildren();
+          if (u.role !== "viewer" && u.role !== "owner")
             controls.append(
               button(
                 "Issue API key",
@@ -1797,12 +1822,16 @@ $("chatForm").onsubmit = async (event) => {
                 !u.enabled,
               ),
             );
-          controls.append(
-            button("Delete", () => {
-              if (confirm("Delete " + u.name + " and revoke all keys?"))
-                loadManagement("accounts", { action: "delete", name: u.name });
-            }),
-          );
+          if (u.role !== "owner")
+            controls.append(
+              button("Delete", () => {
+                if (confirm("Delete " + u.name + " and revoke all keys?"))
+                  loadManagement("accounts", {
+                    action: "delete",
+                    name: u.name,
+                  });
+              }),
+            );
           row.append(
             pair(u.name, u.role + " · " + (u.enabled ? "Active" : "Disabled")),
             controls,
@@ -2095,4 +2124,81 @@ $("chatForm").onsubmit = async (event) => {
   $("issuePersonal").onclick = () => security("issue");
   $("confirmOtp").onclick = () => security("totp-confirm");
   $("changePassword").onclick = () => security("password");
+}
+
+// The server decides whether an unclaimed installation exists.
+{
+  let upgrading = false;
+  const show = (required) => {
+    $("setup").hidden = !required;
+    $("login").hidden = required || !!snapshot;
+    $("setupBack").hidden = !upgrading;
+  };
+  fetch("/auth/setup", { cache: "no-store", redirect: "error" })
+    .then((r) => r.json())
+    .then((data) => show(data.required))
+    .catch(() => show(false));
+  $("upgrade").onclick = () => {
+    upgrading = true;
+    generation++;
+    clearTimeout(timer);
+    $("console").hidden = $("navigation").hidden = true;
+    show(true);
+    $("setupName").focus();
+  };
+  $("setupBack").onclick = () => {
+    $("setupForm").reset();
+    upgrading = false;
+    show(false);
+    refresh();
+  };
+  $("setupForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const password = $("setupPassword").value;
+    const name = $("setupName").value.trim();
+    const error = $("setupError");
+    if (password !== $("setupRepeat").value) {
+      error.textContent = "Passwords do not match.";
+      return;
+    }
+    if (new TextEncoder().encode(password).length > 256) {
+      error.textContent = "Choose a shorter password.";
+      return;
+    }
+    $("setupSubmit").disabled = true;
+    error.textContent = "";
+    try {
+      const res = await fetch(upgrading ? "/admin/setup" : "/auth/setup", {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          "Content-Type": "application/json",
+          ...(upgrading ? { Authorization: "Bearer " + token } : {}),
+        },
+        body: JSON.stringify({ name, password }),
+      });
+      if (!res.ok) {
+        error.textContent =
+          res.status === 409
+            ? "This username is taken or setup has finished. Refresh to sign in."
+            : res.status === 403
+              ? "Use the configured localhost address to complete setup."
+              : "Could not create the account. Check your details and retry.";
+        return;
+      }
+      token = (await res.json()).session;
+      $("setupForm").reset();
+      upgrading = false;
+      snapshot = null;
+      show(false);
+      $("login").hidden = true;
+      location.hash = "overview";
+      await refresh();
+      if (!snapshot) $("login").hidden = false;
+    } catch {
+      error.textContent = "Connection lost. Refresh before trying again.";
+    } finally {
+      $("setupSubmit").disabled = false;
+    }
+  };
 }

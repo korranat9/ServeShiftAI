@@ -22,25 +22,31 @@ impl StreamAccess {
         };
         let accounts = self.0.clone();
         matches!(tokio::task::spawn_blocking(move||accounts.lookup(&key)).await,
-   Ok(Ok(Some(user))) if user.scope=="api" && user.role!="viewer" && user.uid==uid && user.allows(service))
+   Ok(Ok(Some(user))) if matches!(user.scope.as_str(),"api"|"session") && user.role!="viewer" && user.uid==uid && user.allows(service))
     }
 }
 #[derive(Clone)]
-pub struct Auth(pub Accounts, pub String, pub bool);
+pub struct Auth(pub Accounts, pub Option<String>, pub bool);
 pub async fn authenticate(
     State(Auth(accounts, expected, console)): State<Auth>,
     mut req: Request,
     next: Next,
 ) -> Response {
-    let token = req
+    let authorization = req
         .headers()
         .get(header::AUTHORIZATION)
-        .and_then(|x| x.to_str().ok())
-        .and_then(|x| x.strip_prefix("Bearer "))
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    // The console explicitly opts into inference. Ordinary API clients still need API keys.
+    let preview = !console && authorization.starts_with("Session ");
+    let token = authorization
+        .strip_prefix(if preview { "Session " } else { "Bearer " })
         .unwrap_or("");
     let deny = || Problem(StatusCode::UNAUTHORIZED, "unauthorized").into_response();
     let digest = Sha256::digest(token.as_bytes());
-    let who = if bool::from(expected.as_bytes().ct_eq(token.as_bytes())) {
+    let who = if !preview
+        && expected.is_some_and(|t| bool::from(t.as_bytes().ct_eq(token.as_bytes())))
+    {
         Identity {
             name: String::new(),
             uid: String::new(),
@@ -57,7 +63,8 @@ pub async fn authenticate(
         else {
             return deny();
         };
-        if console == (who.scope == "api")
+        if (preview && who.scope != "session")
+            || (!preview && console == (who.scope == "api"))
             || (!console && who.role == "viewer")
             || (who.scope == "console" && who.role == "client")
         {
@@ -69,7 +76,7 @@ pub async fn authenticate(
     if console {
         let allowed = match who.role.as_str() {
             "owner" => true,
-            "admin" => path != "/admin/accounts",
+            "admin" => !matches!(path, "/admin/accounts" | "/admin/setup"),
             _ if path == "/admin/me" => who.scope == "session",
             "operator" if req.method() == Method::POST => path.starts_with("/admin/services/"),
             "operator" | "client" | "viewer" => {
@@ -114,8 +121,15 @@ struct Change {
 fn invalid() -> Problem {
     Problem(StatusCode::UNPROCESSABLE_ENTITY, "invalid_account_action")
 }
-async fn change(State(db): State<Accounts>, Json(c): Json<Change>) -> Result<Json<Value>, Problem> {
+async fn change(
+    State(db): State<Accounts>,
+    axum::Extension(who): axum::Extension<Identity>,
+    Json(c): Json<Change>,
+) -> Result<Json<Value>, Problem> {
     tokio::task::spawn_blocking(move || {
+        if who.scope == "session" && c.name == who.name {
+            return Err(invalid());
+        }
         if c.action == "password" {
             crate::login::reset(&db, &c.name, c.password.as_deref().ok_or_else(invalid)?)
                 .map_err(|_| invalid())?;

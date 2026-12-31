@@ -97,7 +97,10 @@ fn upstream_auth(
             let gateway = headers
                 .get(header::AUTHORIZATION)
                 .and_then(|h| h.to_str().ok())
-                .and_then(|s| s.strip_prefix("Bearer "));
+                .and_then(|s| {
+                    s.strip_prefix("Bearer ")
+                        .or_else(|| s.strip_prefix("Session "))
+                });
             if v.to_str()
                 .ok()
                 .is_some_and(|s| Some(s.strip_prefix("Bearer ").unwrap_or(s)) == gateway)

@@ -115,6 +115,17 @@ function exploreService(spec, video = false) {
       : "Live service · a request can start the engine and change upstream data.";
   resetAuthorization();
   renderOperation();
+  if (snapshot.session) {
+    accessKey = token;
+    $("authorizeForm").hidden = true;
+    $("authorized").hidden = false;
+    $("forget").hidden = true;
+    $("authorized").querySelector("strong").textContent =
+      "Signed in as " + snapshot.username;
+    $("authNote").textContent =
+      "Using your service permissions. External services may require their own credentials.";
+    if (spec.protocol === "comfy") openVideo();
+  }
   apiDialog.showModal();
   apiDialog.querySelector(".apiBody").scrollTop = 0;
 }
@@ -686,7 +697,7 @@ $("apiForm").onsubmit = async (event) => {
   try {
     const url = buildUrl();
     const headers = {
-      Authorization: "Bearer " + accessKey,
+      Authorization: inferenceAuth(accessKey),
       ...upstreamHeaders(),
     };
     let body;

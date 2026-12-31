@@ -28,13 +28,13 @@ Run in a private shell. The mock demo has no external dependencies at runtime.
 git clone https://github.com/korranat9/ServeShiftAI.git
 cd ServeShiftAI
 umask 077
-export SERVESHIFTAI_ADMIN_TOKEN="$(openssl rand -hex 32)"
-export SERVESHIFTAI_API_TOKEN="$(openssl rand -hex 32)"
 cargo run --locked -- --demo
 ```
 
-Open [the dashboard](http://localhost:8484) and use **Owner or legacy console access** for initial setup.
-Use the inference token for API calls. The [walkthrough](docs/quickstart.md)
+Open [the dashboard](http://localhost:8484) and create your admin account.
+Choose **Services → API** to test a model in your signed-in session.
+For existing registries, see [upgrade and recovery](docs/adr/0011-first-run.md).
+The [walkthrough](docs/quickstart.md)
 shows how to stream a response, register an existing service or launch a
 controlled test child. Start without `--demo` for an empty new registry.
 
@@ -53,7 +53,7 @@ controlled test child. Start without `--demo` for an empty new registry.
 
 The [Basalt and Muse Glimmer walkthrough](docs/basalt.md) covers a real 30B model split across two 16 GB NVIDIA cards, optional CUDA background work and measured handoff times. Idle work is off by default. A worker can yield only when its operator allows interruption. The scheduler waits for process exit and a new memory sample before admitting a replacement.
 
-Open **API** beside an AI service to see its full URL, authorize with a client token, run an example request or copy cURL. The [API explorer guide](docs/explorer.md) explains separate upstream credentials and downloadable OpenAPI descriptions.
+Open **API** beside an AI service to see its full URL, run an example request or copy cURL. The [API explorer guide](docs/explorer.md) explains separate upstream credentials and downloadable OpenAPI descriptions.
 
 The [multimedia walkthrough](docs/video.md) adds Wan 2.2, standalone MakHamTTS speech, RT-DETR object detection, multilingual E5, custom ComfyUI image workflows and bounded archive retention. Choose **Video** for the guided editor or **API** to test speech, detection, embeddings and chat. You can close the tab, let a render finish and return to **Recent renders** after the chat model has reclaimed both GPUs.
 

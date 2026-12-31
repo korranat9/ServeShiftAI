@@ -1,7 +1,6 @@
 # HTTP contract
 
-The listener is fixed to IPv4 loopback. Except for the static console and
-`GET /health`, routes require `Authorization: Bearer <token>`. Credentials
+The listener is fixed to IPv4 loopback. The static console, health check, setup status and login are public. External clients use `Authorization: Bearer <token>`. Credentials
 are scoped by route. A client token has no administrative authority and an
 administrator token is never accepted as an inference token.
 
@@ -226,3 +225,14 @@ wrong-scope credentials return 401.
   with name, action `limit` and a services array of service IDs, or action
   `all` to include future services. Unavailable services are excluded from
   model listings and published schemas. Direct requests return 404.
+
+
+### First-run administration
+
+`GET /auth/setup` returns a boolean `required`. On a fresh installation,
+`POST /auth/setup` accepts name and password from the configured local
+browser origin, creates the protected owner and returns a session. Repeating
+setup returns 409. A legacy recovery owner can check `GET /admin/setup`
+and provision an account with `POST /admin/setup`. Signed-in clients use
+`Authorization: Session <session>` for dashboard inference requests.
+See [ADR 0011](adr/0011-first-run.md).

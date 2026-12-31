@@ -5,13 +5,13 @@ including a forwarded SSH port. All calls target that gateway. An idle worker
 has no inference route. **Test** checks readiness without launching the engine.
 **API → Try it out** submits actual work, which may start a service.
 
-1. Sign in to the dashboard with the administrator token.
+1. Sign in with your account.
 2. Choose **API** beside a service and select an operation. Read its method and full URL. **Copy URL** copies the current parameter values.
-3. Enter your inference token under **Gateway · HTTP Bearer** and press **Authorize**. The gateway verifies it with `GET /v1/models`. The admin token cannot authorize inference.
+3. Account sessions are authorized automatically according to current service grants. For legacy console access only, enter a personal API key under **Gateway · HTTP Bearer** and press **Authorize**. The gateway verifies it with `GET /v1/models`. The admin token cannot authorize inference.
 4. For an authenticated upstream, choose the declared scheme and enter separate credentials. Only the upstream can validate those credentials.
 5. Review path and query fields, edit the JSON body (or pick a local image file on `POST /v1/detections`, encoded in the browser as a base64 data URI) and select **Try it out**. Live requests can change upstream state. You can cancel an in-flight request. Inspect the HTTP status, media type, elapsed time and response. An SSE response appears as events arrive, audio responses render an inline player with a download link, and archived ComfyUI videos or images open in **Recent renders**. The console truncates large text previews and cancels the reader at 256,000 characters.
 6. Expand **cURL example** to copy the call. It uses environment variables for credentials. The body, query values and URL are included. Keep private data out of examples and transcripts.
-7. Log out of the request editor or close it to discard credentials. **Lock console** clears the administrator session.
+7. Close the request editor to discard upstream credentials. **Sign out** ends your dashboard session.
 
 **OpenAPI JSON** downloads an OpenAPI 3.0.3 description for the selected service.
 The document contains the current origin and gateway paths. For all enabled

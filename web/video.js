@@ -244,7 +244,7 @@ async function videoRequest(path, signal, body, method) {
     method: method || (body ? "POST" : "GET"),
     body: body && JSON.stringify(body),
     headers: {
-      Authorization: "Bearer " + accessKey,
+      Authorization: inferenceAuth(accessKey),
       ...(body ? { "Content-Type": "application/json" } : {}),
     },
     redirect: "error",

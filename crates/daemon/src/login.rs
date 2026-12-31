@@ -77,6 +77,7 @@ fn random() -> String {
 
 #[derive(Clone)]
 pub struct Login {
+    port: u16,
     db: Accounts,
     wa: Arc<Webauthn>,
     workers: Arc<tokio::sync::Semaphore>,
@@ -95,6 +96,7 @@ impl Login {
     pub fn new(db: Accounts, port: u16) -> Self {
         Self {
             db,
+            port,
             wa: Arc::new(
                 Webauthn::new(
                     "localhost",
@@ -112,11 +114,19 @@ impl Login {
     pub fn private(&self) -> Router<App> {
         Router::new()
             .route("/admin/me", post(me))
+            .route(
+                "/admin/setup",
+                axum::routing::get(|State(l): State<Login>| async move {
+                    Json(json!({"available":!l.db.has_owner().unwrap_or(true)}))
+                })
+                .post(upgrade),
+            )
             .with_state(self.clone())
     }
     pub fn public(self) -> Router<App> {
         Router::new()
             .route("/auth/login", post(login))
+            .route("/auth/setup", axum::routing::get(setup_status).post(setup))
             .layer(axum::extract::DefaultBodyLimit::max(65536))
             .with_state(self)
     }
@@ -325,4 +335,74 @@ async fn me(
         .trim_start_matches("Bearer ")
         .to_string();
     l.execute(v, Some((who, token))).await
+}
+
+async fn setup_status(State(l): State<Login>) -> Result<Json<Value>, Problem> {
+    let pending =
+        l.db.pending()
+            .map_err(|_| Problem(StatusCode::INTERNAL_SERVER_ERROR, "storage"))?;
+    Ok(Json(json!({"required":pending})))
+}
+
+async fn setup(
+    State(l): State<Login>,
+    headers: HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>, Problem> {
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let origin = headers
+        .get("origin")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if ![
+        format!("localhost:{}", l.port),
+        format!("127.0.0.1:{}", l.port),
+    ]
+    .contains(&host.to_string())
+        || origin != format!("http://{host}")
+    {
+        return Err(Problem(StatusCode::FORBIDDEN, "local_setup_only"));
+    }
+    l.create_owner(v, false).await
+}
+
+async fn upgrade(
+    State(l): State<Login>,
+    Extension(who): Extension<Identity>,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>, Problem> {
+    if who.scope != "legacy" || who.role != "owner" {
+        return Err(Problem(StatusCode::FORBIDDEN, "recovery_only"));
+    }
+    l.create_owner(v, true).await
+}
+impl Login {
+    async fn create_owner(self, v: Value, legacy: bool) -> Result<Json<Value>, Problem> {
+        let busy = Problem(StatusCode::CONFLICT, "setup_closed");
+        if (legacy && self.db.has_owner().unwrap_or(true))
+            || (!legacy && !self.db.pending().unwrap_or(false))
+        {
+            return Err(busy);
+        }
+        let permit = self
+            .workers
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Problem(StatusCode::TOO_MANY_REQUESTS, "busy"))?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let session = format!("ssa_{}", random());
+            let hash = hash(text(&v, "password"))
+                .map_err(|_| Problem(StatusCode::UNPROCESSABLE_ENTITY, "password_length"))?;
+            self.db
+                .bootstrap(text(&v, "name"), &hash, &Sha256::digest(&session), legacy)
+                .map_err(|_| Problem(StatusCode::CONFLICT, "setup_unavailable"))?;
+            Ok(Json(json!({"session":session})))
+        })
+        .await
+        .map_err(|_| Problem(StatusCode::INTERNAL_SERVER_ERROR, "storage"))?
+    }
 }

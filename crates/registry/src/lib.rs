@@ -250,6 +250,9 @@ pub struct Store {
 }
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_setup(path, false)
+    }
+    pub fn open_with_setup(path: &Path, allow_setup: bool) -> Result<Self> {
         let mut lock_path = path.as_os_str().to_owned();
         lock_path.push(".lock");
         let lock = File::options()
@@ -265,6 +268,9 @@ impl Store {
         // their own page layout and must never be rebuilt during startup.
         if db.query_row("PRAGMA page_count", [], |r| r.get::<_, i64>(0))? == 0 {
             db.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
+            if allow_setup {
+                db.execute_batch("CREATE TABLE initial_setup (id INTEGER PRIMARY KEY CHECK(id=1)); INSERT INTO initial_setup VALUES(1);")?;
+            }
         }
         db.execute_batch("CREATE TABLE IF NOT EXISTS catalog (singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, services TEXT NOT NULL);
             INSERT OR IGNORE INTO catalog VALUES(1,0,'[]');")?;

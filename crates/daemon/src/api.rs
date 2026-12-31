@@ -122,7 +122,12 @@ async fn control(
 pub fn routes(
     scheduler: Scheduler,
     client: reqwest::Client,
-    (admin, user, accounts, port): (String, String, registry::accounts::Accounts, u16),
+    (admin, user, accounts, port): (
+        Option<String>,
+        Option<String>,
+        registry::accounts::Accounts,
+        u16,
+    ),
     jobs: registry::jobs::Jobs,
     workflows: Workflows,
     packages: Vec<crate::packages::Package>,

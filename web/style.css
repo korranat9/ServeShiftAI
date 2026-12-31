@@ -1666,3 +1666,37 @@ input[type="range"] {
 .resetUser button {
   margin-top: 8px;
 }
+
+#setup {
+  max-width: 490px;
+  margin: 7vh auto;
+  padding: clamp(20px, 5vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+#setup h1 {
+  font-size: 28px;
+  margin: 10px 0;
+}
+#setup p {
+  color: var(--muted);
+  font-size: 14px;
+}
+#setup label {
+  display: block;
+  margin-top: 18px;
+}
+#setup input,
+#setup button {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+}
+#setup #setupError {
+  color: var(--danger);
+  margin-top: 18px;
+}
+#setup button.primary {
+  padding: 12px;
+}

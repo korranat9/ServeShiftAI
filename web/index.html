@@ -38,7 +38,48 @@
       </div>
     </header>
     <main class="shell">
-      <section id="login">
+      <section id="setup" hidden>
+        <div class="eyebrow">ServeShiftAI setup</div>
+        <h1>Create your admin account</h1>
+        <p>
+          This account manages users, services and access. You can add a passkey
+          and two-factor authentication in Settings.
+        </p>
+        <form id="setupForm">
+          <label
+            >Username<input
+              id="setupName"
+              autocomplete="username"
+              required
+              maxlength="48"
+              pattern="[a-zA-Z0-9_.\-]{1,48}"
+              placeholder="admin"
+          /></label>
+          <label
+            >Password<input
+              type="password"
+              autocomplete="new-password"
+              id="setupPassword"
+              required
+              minlength="12"
+              placeholder="At least 12 characters"
+          /></label>
+          <label
+            >Confirm password<input
+              type="password"
+              autocomplete="new-password"
+              id="setupRepeat"
+              required
+              minlength="12"
+          /></label>
+          <p id="setupError" role="alert"></p>
+          <button class="primary" id="setupSubmit">
+            Create admin and sign in
+          </button>
+          <button type="button" id="setupBack" hidden>Cancel</button>
+        </form>
+      </section>
+      <section id="login" hidden>
         <div class="eyebrow">Local console</div>
         <h1>Sign in</h1>
         <form id="signIn">
@@ -195,6 +236,13 @@
         </section>
         <section id="settings" hidden>
           <div class="panel">
+            <div class="preference" id="upgradePref" hidden>
+              <div>
+                <h2>Admin sign-in</h2>
+                <p>Create a personal admin account for this installation.</p>
+              </div>
+              <button id="upgrade">Create admin</button>
+            </div>
             <div class="preference" id="personalPref" hidden>
               <div>
                 <h2 id="personalTitle">My account</h2>

@@ -6,25 +6,28 @@ Use a recent stable Rust toolchain with Cargo, a C compiler for bundled SQLite a
 
 ## Start with the synthetic service
 
-Run the following from the repository root in a private terminal. The shell variables are local credentials. Use separate random values. The demo registry is created once.
+Run the following from the repository root in a private terminal. Use separate random values. The demo registry is created once.
 
 ```sh
 umask 077
 mkdir -p .local
-export SERVESHIFTAI_API_TOKEN="$(openssl rand -hex 32)"
-export SERVESHIFTAI_ADMIN_TOKEN="$(openssl rand -hex 32)"
 cargo build --locked
 target/debug/serveshiftai --demo --db .local/demo.sqlite &
 gateway_pid=$!
 ```
 
-Open [the console](http://localhost:8484/) and choose **Owner or legacy console access**. Enter the value of
-`SERVESHIFTAI_ADMIN_TOKEN`. View it only in a private terminal. The dashboard
-keeps this credential in page memory. Reload or use **Lock console** to clear it.
+Open [the console](http://localhost:8484/) on your private workstation and
+create your admin account. Select **Services → Demo assistant → API** and
+press **Try it out**, or use **Chat**. The dashboard uses your current session.
+Enable a passkey and 2FA in **Settings → Security & API keys**. See the
+[upgrade guide](adr/0011-first-run.md) for an existing installation.
 
-Next, [create individual accounts and assign services](adr/0010-account-isolation.md). Use the same shell for these requests.
+For external requests, issue a personal API key under **Settings → Security
+& API keys**. In Bash, read it without recording it in shell history.
 
-```sh
+```bash
+read -rsp 'Personal API key ' SERVESHIFTAI_API_TOKEN
+echo
 curl -fsS http://127.0.0.1:8484/v1/models \
   -H "Authorization: Bearer $SERVESHIFTAI_API_TOKEN"
 
@@ -88,7 +91,7 @@ See the [operator guide](operator.md) for CLI commands, importing APIs, live tel
 
 | Symptom | Check |
 | --- | --- |
-| 401 | Admin and inference use different tokens. Both need 24–256 visible ASCII characters. |
+| 401 | Sign in again or check that the external client has a valid personal key. |
 | 409 | Reload stale settings. Wait for requests to finish, drain an idle service and retry once it is cold. |
 | 422 | Check aliases, unique IDs, port conflicts, slot count and launch profile. |
 | Startup failure | Inspect the service error on the dashboard. Check the executable, listener, readiness path and deadline. Child output is discarded. |

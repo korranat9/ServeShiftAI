@@ -66,12 +66,13 @@ fn token(name: &str) -> Result<String> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-    let admin = token("SERVESHIFTAI_ADMIN_TOKEN")?;
     if let Some(cmd) = args.command {
-        return cli::run(cmd, args.port, admin).await;
+        return cli::run(cmd, args.port, token("SERVESHIFTAI_ADMIN_TOKEN")?).await;
     }
-    let user = token("SERVESHIFTAI_API_TOKEN")?;
-    ensure!(admin != user, "use distinct tokens");
+    let optional = |name: &str| std::env::var_os(name).map(|_| token(name)).transpose();
+    let admin = optional("SERVESHIFTAI_ADMIN_TOKEN")?;
+    let user = optional("SERVESHIFTAI_API_TOKEN")?;
+    ensure!(admin.is_none() || admin != user, "use distinct tokens");
     let profiles = match &args.profiles {
         None => Profiles::new(),
         Some(path) => serde_json::from_slice(&std::fs::read(path)?).context("invalid profiles")?,
@@ -82,7 +83,7 @@ async fn main() -> Result<()> {
     };
     validate_workflows(&workflows)?;
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, args.port)).await?;
-    let store = Store::open(&args.db)?;
+    let store = Store::open_with_setup(&args.db, admin.is_none())?;
     if args.demo && store.load()?.revision == 0 {
         let seed = serde_json::from_str(include_str!("../../../examples/demo.json"))?;
         store.save(&seed, &profiles, args.slots, args.port)?;
@@ -109,6 +110,9 @@ async fn main() -> Result<()> {
         },
     )?;
     let accounts = registry::accounts::Accounts::open(&args.db)?;
+    if admin.is_some() {
+        accounts.seal()?;
+    }
     let packages = match args.packages {
         Some(p) => serde_json::from_slice(&std::fs::read(p)?)?,
         None => Vec::new(),

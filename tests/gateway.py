@@ -56,6 +56,58 @@ class Gateway(unittest.TestCase):
         self.spec = self.catalog["services"][0]
         self.spec.update(backend="process", port=self.upstream, idle_ms=2000)
 
+    def fresh(self, filename="fresh.sqlite"):
+        self.stop()
+        env = dict(os.environ)
+        for var in ("SERVESHIFTAI_API_TOKEN", "SERVESHIFTAI_ADMIN_TOKEN"):
+            env.pop(var, None)
+        self.daemon = subprocess.Popen(
+            [str(BINARY), "--port", str(self.port), "--demo", "--db", filename],
+            cwd=self.folder, stderr=self.log, env=env)
+        self.addCleanup(self.stop)
+        wait(lambda: self.call("/health")[0] == 200)
+
+    def test_atomic_setup_and_dashboard_session(self):
+        self.fresh()
+        local = {"Origin": f"http://127.0.0.1:{self.port}"}
+        setup = {"name": "admin", "password": secrets.token_hex(18)}
+        def claim(headers=local):
+            return self.call("/auth/setup", "", "POST", setup, headers)
+        self.assertTrue(self.call("/auth/setup")[1]["required"])
+        self.assertEqual(claim({"Origin": "http://example.com"})[0], 403)
+        self.assertEqual(claim({})[0], 403)
+        self.assertEqual(self.call("/admin/status", "")[0], 401)
+        self.assertEqual(self.call("/v1/models", "")[0], 401)
+        self.fresh()
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            replies = list(pool.map(claim, [local, local]))
+        self.assertEqual(sorted(x[0] for x in replies), [200, 409])
+        session = next(x[1]["session"] for x in replies if x[0] == 200)
+        self.assertEqual(self.call("/admin/status", session)[1]["role"], "owner")
+        self.assertFalse(self.call("/admin/accounts", session)[1]["keys"])
+        self.assertEqual(self.call("/admin/accounts", session, "POST",
+                                   {"action": "delete", "name": "admin"})[0], 422)
+        self.assertEqual(self.call("/v1/models", session)[0], 401)
+        headers = {"Authorization": "Session " + session}
+        self.assertEqual(self.call("/v1/chat/completions", "", "POST", self.request, headers)[0], 200)
+        self.assertEqual(self.call("/admin/me", session, "POST", {"action": "logout"})[0], 200)
+        self.assertEqual(self.call("/v1/models", extra=headers)[0], 401)
+        self.fresh()
+        self.assertFalse(self.call("/auth/setup")[1]["required"])
+        self.assertEqual(claim()[0], 409)
+        self.assertEqual(self.call("/auth/login", "", "POST", dict(setup, action="login"))[0], 200)
+
+    def test_upgrade_is_owner_only(self):
+        self.assertFalse(self.call("/auth/setup")[1]["required"])
+        self.fresh("serveshiftai.sqlite")
+        self.assertFalse(self.call("/auth/setup")[1]["required"])
+        self.stop()
+        self.start()
+        body = dict(name="localadmin", password=secrets.token_hex(18))
+        self.assertEqual(self.call("/admin/setup", API, "POST", body)[0], 401)
+        self.assertEqual(self.call("/admin/setup", ADMIN, "POST", body)[0], 200)
+        self.assertEqual(self.call("/admin/setup", ADMIN, "POST", body)[0], 409)
+
     def person(self, name):
         def manage(action, **fields):
             return self.call("/admin/accounts", ADMIN, "POST", dict(action=action, name=name, **fields))
@@ -87,7 +139,12 @@ class Gateway(unittest.TestCase):
         self.allow("alice", ["demo"])
         self.assertEqual(self.call("/v1/chat/completions", user, "POST", self.request)[0], 200)
         self.assertEqual(len(self.call("/admin/status", session)[1]["services"]), 1)
+        def preview():
+            return self.call("/v1/chat/completions", "", "POST", self.request,
+                             {"Authorization": "Session " + session})[0]
+        self.assertEqual(preview(), 200)
         self.allow("alice", [])
+        self.assertEqual(preview(), 404)
         self.assertEqual(self.call("/v1/chat/completions", user, "POST", self.request)[0], 404)
         setup = self.call("/admin/me", session, "POST", dict(action="totp-start", password=password))[1]
         seed = setup["options"]["seed"]
