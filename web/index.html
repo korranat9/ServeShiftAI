@@ -6,6 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <title>ServeShiftAI · Local console</title>
     <link rel="stylesheet" href="/style.css" />
+    <script defer src="/charts.js"></script>
     <script defer src="/app.js"></script>
     <script defer src="/explorer.js"></script>
     <script defer src="/video.js"></script>
@@ -65,7 +66,11 @@
           </div>
           <div class="actions">
             <button id="resources">Resources</button
-            ><button id="export">Export registry</button
+            ><button id="importBtn">Import</button
+            ><input id="importFile" type="file" accept=".json" hidden /><button
+              id="export"
+            >
+              Export registry</button
             ><button class="primary" id="add">＋ Add service</button>
           </div>
         </div>
@@ -101,6 +106,7 @@
               <span id="sample"></span>
             </div>
             <div id="meters"></div>
+            <div id="allocations"></div>
             <footer id="free"></footer>
           </section>
         </div>
@@ -108,7 +114,16 @@
           <section class="panel">
             <div class="panelbar">
               <h2>AI services</h2>
-              <span id="revision"></span>
+              <div class="panelMeta">
+                <input
+                  id="serviceFilter"
+                  type="search"
+                  placeholder="Filter services…"
+                  aria-label="Filter AI services"
+                  hidden
+                />
+                <span id="revision"></span>
+              </div>
             </div>
             <div id="rows"></div>
             <footer>
@@ -259,26 +274,129 @@
               <pre id="graph"></pre>
             </details>
           </div>
-          <div id="detectHelper" hidden>
+          <div id="guidedChat" class="guidedBox" hidden>
+            <label
+              >Prompt<textarea
+                id="gChatPrompt"
+                rows="3"
+                placeholder="Ask the model anything…"
+              ></textarea>
+            </label>
+            <div class="guidedRow">
+              <label class="check"
+                ><input type="checkbox" id="gChatStream" />Stream SSE</label
+              >
+              <label
+                >Max tokens<input
+                  id="gChatTokens"
+                  type="number"
+                  min="1"
+                  max="32768"
+                  value="256"
+              /></label>
+            </div>
+          </div>
+          <div id="guidedSpeech" class="guidedBox" hidden>
+            <label
+              >Text to speak<textarea
+                id="gSpeechText"
+                rows="2"
+                maxlength="4096"
+                placeholder="Enter text to synthesize"
+              ></textarea>
+            </label>
+            <div class="renderChoices">
+              <label
+                >Voice<select id="gSpeechVoice">
+                  <option value="female">female</option>
+                  <option value="male">male</option>
+                  <option value="alloy">alloy</option>
+                  <option value="nova">nova</option>
+                  <option value="echo">echo</option>
+                </select></label
+              >
+              <label
+                >Format<select id="gSpeechFormat">
+                  <option value="wav">wav</option>
+                  <option value="mp3">mp3</option>
+                  <option value="opus">opus</option>
+                  <option value="aac">aac</option>
+                  <option value="flac">flac</option>
+                  <option value="pcm">pcm</option>
+                </select></label
+              >
+              <label
+                >Speed · <span id="gSpeechSpeedVal">1.00×</span><input
+                  id="gSpeechSpeed"
+                  type="range"
+                  min="0.25"
+                  max="2"
+                  step="0.05"
+                  value="1"
+              /></label>
+            </div>
+          </div>
+          <div id="guidedEmbed" class="guidedBox" hidden>
+            <label
+              >Input texts · one per line<textarea
+                id="gEmbedTexts"
+                rows="3"
+                placeholder="query: morning on the river"
+              ></textarea>
+            </label>
+            <div class="guidedRow">
+              <label
+                >Encoding format<select id="gEmbedFormat">
+                  <option value="float">float</option>
+                  <option value="base64">base64</option>
+                </select></label
+              >
+            </div>
+          </div>
+          <div id="detectHelper" class="guidedBox" hidden>
             <label
               >Image file · encoded locally as base64<input
                 id="detectFile"
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
             /></label>
+            <div class="renderChoices">
+              <label
+                >Confidence · <span id="gDetectThreshVal">0.50</span><input
+                  id="gDetectThresh"
+                  type="range"
+                  min="0.05"
+                  max="0.95"
+                  step="0.05"
+                  value="0.5"
+              /></label>
+              <label
+                >Max detections<input
+                  id="gDetectMax"
+                  type="number"
+                  min="1"
+                  max="500"
+                  value="20"
+              /></label>
+            </div>
             <small
               >Encoded in your browser into the JSON request body. Nothing is
               uploaded elsewhere.</small
             >
+            <canvas id="detectCanvas" hidden></canvas>
+            <div id="detectBadges" class="chipRow"></div>
           </div>
           <div id="parameters"></div>
-          <label id="bodyLabel"
-            >Request body · application/json<textarea
-              id="payload"
-              rows="7"
-              spellcheck="false"
-            ></textarea>
-          </label>
+          <details id="rawBodyWrap" open>
+            <summary>JSON request body</summary>
+            <label id="bodyLabel"
+              >Request body · application/json<textarea
+                id="payload"
+                rows="7"
+                spellcheck="false"
+              ></textarea>
+            </label>
+          </details>
           <details id="curlBlock">
             <summary>cURL example</summary>
             <pre id="curlText"></pre>
@@ -345,16 +463,47 @@
           <button type="button" class="plain" id="cancel">Close</button>
         </div>
         <div class="formbody">
+          <div id="presetBar" class="presetBar">
+            <small>Quick-fill template</small>
+            <div class="chipRow" id="presetButtons">
+              <button type="button" class="chip" data-preset="vllm">
+                vLLM / OpenAI
+              </button>
+              <button type="button" class="chip" data-preset="ollama">
+                Ollama
+              </button>
+              <button type="button" class="chip" data-preset="embeddings">
+                Embeddings
+              </button>
+              <button type="button" class="chip" data-preset="speech">
+                Speech TTS
+              </button>
+              <button type="button" class="chip" data-preset="detection">
+                Detection
+              </button>
+              <button type="button" class="chip" data-preset="comfy">
+                ComfyUI
+              </button>
+              <button type="button" class="chip" data-preset="mock">
+                Mock demo
+              </button>
+            </div>
+          </div>
           <fieldset>
             <legend>Identity</legend>
             <label
-              >Display name<input name="name" required maxlength="96"
+              >Display name<input
+                name="name"
+                required
+                maxlength="96"
+                placeholder="e.g. Qwen 2.5 32B"
             /></label>
             <label
-              >Service ID<input
+              >Service ID <span class="hintInline" id="idHint">auto</span><input
                 name="id"
                 required
                 pattern="[a-zA-Z0-9_\-]{1,48}"
+                placeholder="qwen-2-5-32b"
             /></label>
             <label class="wide"
               >Interface<select id="interface">
@@ -422,9 +571,18 @@
               <div id="routes"></div>
             </div>
             <label
-              >Model aliases · comma separated<input name="aliases" required
+              >Model aliases · comma separated<input
+                name="aliases"
+                required
+                placeholder="e.g. qwen-32b, chat-fast"
             /></label>
-            <label>Upstream model<input name="model" required /></label>
+            <label
+              >Upstream model
+              <span class="hintInline" id="modelHint">auto</span><input
+                name="model"
+                required
+                placeholder="Exact model ID expected by engine"
+            /></label>
             <label class="check"
               ><input name="enabled" type="checkbox" /><span id="enableLabel"
                 >Enabled for inference</span
@@ -468,7 +626,7 @@
             >
           </fieldset>
           <fieldset>
-            <legend>Lifecycle</legend>
+            <legend>Connection &amp; lifecycle</legend>
             <label
               >Controller<select name="backend">
                 <option value="mock">Mock · synthetic</option>
@@ -480,6 +638,7 @@
               >Loopback port<input
                 type="number"
                 name="port"
+                list="portList"
                 min="0"
                 max="65535"
                 required
@@ -488,31 +647,27 @@
               >Approved launch profile<select id="profile"></select
             ></label>
             <p id="hint"></p>
-            <label>Readiness path<input name="readiness" required /></label>
             <label
-              >Idle timeout (ms)<input
+              >Readiness path<input
+                name="readiness"
+                list="readinessList"
+                required
+            /></label>
+            <label
+              >Idle timeout (ms)
+              <span class="hintInline" id="idleHint"></span><input
                 type="number"
                 name="idle_ms"
                 min="0"
                 max="86400000"
                 required
             /></label>
-            <label
-              >Startup timeout (ms)<input
-                type="number"
-                name="startup_ms"
-                min="10"
-                max="600000"
-                required
-            /></label>
-            <label
-              >Stop timeout (ms)<input
-                type="number"
-                name="stop_ms"
-                min="10"
-                max="600000"
-                required
-            /></label>
+            <div class="wide chipRow" id="idlePicks">
+              <button type="button" class="chip" data-idle="15000">15 s</button>
+              <button type="button" class="chip" data-idle="60000">1 min</button>
+              <button type="button" class="chip" data-idle="300000">5 min</button>
+              <button type="button" class="chip" data-idle="1800000">30 min</button>
+            </div>
           </fieldset>
           <fieldset>
             <legend>Service requirements</legend>
@@ -520,18 +675,39 @@
               >CPU threads<input type="number" id="cpu" min="0" required
             /></label>
             <label
-              >RAM (MiB)<input type="number" id="ram" min="0" required
+              >RAM (MiB) <span class="hintInline" id="ramHint"></span><input
+                type="number"
+                id="ram"
+                min="0"
+                required
             /></label>
+            <div class="wide chipRow" id="ramPicks">
+              <button type="button" class="chip" data-ram="0">0</button>
+              <button type="button" class="chip" data-ram="1024">1 GiB</button>
+              <button type="button" class="chip" data-ram="4096">4 GiB</button>
+              <button type="button" class="chip" data-ram="8192">8 GiB</button>
+              <button type="button" class="chip" data-ram="16384">16 GiB</button>
+              <button type="button" class="chip" data-ram="24576">24 GiB</button>
+            </div>
             <label
               >GPU count<input type="number" id="count" min="0" required
             /></label>
             <label
-              >VRAM per GPU (MiB)<input
+              >VRAM per GPU (MiB)
+              <span class="hintInline" id="vramHint"></span><input
                 type="number"
                 id="vram"
                 min="1"
                 required
             /></label>
+            <div class="wide chipRow" id="vramPicks">
+              <button type="button" class="chip" data-vram="2048">2 GiB</button>
+              <button type="button" class="chip" data-vram="4096">4 GiB</button>
+              <button type="button" class="chip" data-vram="6144">6 GiB</button>
+              <button type="button" class="chip" data-vram="8192">8 GiB</button>
+              <button type="button" class="chip" data-vram="12288">12 GiB</button>
+              <button type="button" class="chip" data-vram="14336">14 GiB</button>
+            </div>
             <div id="affinity" class="wide">
               <p>Eligible GPUs · leave unchecked for any compatible device</p>
               <div id="devices"></div>
@@ -545,36 +721,57 @@
               not enforce memory or CPU limits.</small
             >
           </fieldset>
-          <fieldset>
-            <legend>Admission</legend>
-            <label
-              >Slots required<input type="number" name="slots" min="1" required
-            /></label>
-            <label
-              >Priority<select name="priority">
-                <option value="3">3 · Interactive</option>
-                <option value="2">2 · Normal</option>
-                <option value="1">1 · Batch</option>
-                <option value="0">0 · Low</option>
-              </select></label
-            >
-            <label
-              >Concurrency<input
-                name="concurrency"
-                type="number"
-                min="1"
-                max="128"
-                required
-            /></label>
-            <label
-              >Queue timeout (ms)<input
-                name="queue_ms"
-                type="number"
-                min="10"
-                max="3600000"
-                required
-            /></label>
-          </fieldset>
+          <details id="advancedSettings">
+            <summary>
+              Advanced timeouts &amp; admission
+              <span class="hintInline" id="advSummary"></span>
+            </summary>
+            <fieldset class="compactFieldset">
+              <label
+                >Startup timeout (ms)<input
+                  type="number"
+                  name="startup_ms"
+                  min="10"
+                  max="600000"
+                  required
+              /></label>
+              <label
+                >Stop timeout (ms)<input
+                  type="number"
+                  name="stop_ms"
+                  min="10"
+                  max="600000"
+                  required
+              /></label>
+              <label
+                >Slots required<input type="number" name="slots" min="1" required
+              /></label>
+              <label
+                >Priority<select name="priority">
+                  <option value="3">3 · Interactive</option>
+                  <option value="2">2 · Normal</option>
+                  <option value="1">1 · Batch</option>
+                  <option value="0">0 · Low</option>
+                </select></label
+              >
+              <label
+                >Concurrency<input
+                  name="concurrency"
+                  type="number"
+                  min="1"
+                  max="128"
+                  required
+              /></label>
+              <label
+                >Queue timeout (ms)<input
+                  name="queue_ms"
+                  type="number"
+                  min="10"
+                  max="3600000"
+                  required
+              /></label>
+            </fieldset>
+          </details>
           <div id="editError" role="alert"></div>
         </div>
         <div class="panelbar bottom">
@@ -582,6 +779,25 @@
           ><button id="save" class="primary">Save changes</button>
         </div>
       </form>
+      <datalist id="readinessList">
+        <option value="/health">Standard health check</option>
+        <option value="/healthz">Kubernetes / Go style</option>
+        <option value="/ready">Readiness endpoint</option>
+        <option value="/v1/models">OpenAI / vLLM / llama.cpp</option>
+        <option value="/api/system_stats">ComfyUI</option>
+        <option value="/api/tags">Ollama</option>
+        <option value="/">Root path</option>
+      </datalist>
+      <datalist id="portList">
+        <option value="8000">vLLM / OpenAI server</option>
+        <option value="8080">llama.cpp / generic HTTP</option>
+        <option value="8081">Embeddings service</option>
+        <option value="8082">Speech TTS service</option>
+        <option value="8083">Object detection service</option>
+        <option value="8188">ComfyUI</option>
+        <option value="11434">Ollama</option>
+        <option value="18581">Basalt example</option>
+      </datalist>
     </dialog>
     <dialog id="limits" aria-labelledby="limitsTitle">
       <form id="budgetForm">

@@ -911,3 +911,302 @@ textarea {
   border: 1px solid var(--line);
   border-radius: 10px;
 }
+.gaugeCard {
+  background: var(--footer);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+.sparkline {
+  width: 100%;
+  height: 50px;
+  display: block;
+  overflow: visible;
+}
+.sparkGrid {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+.sparkArea {
+  fill: var(--green);
+  fill-opacity: 0.14;
+}
+.sparkLine {
+  stroke: var(--green);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sparkSecondary {
+  stroke: var(--muted);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 3;
+  opacity: 0.7;
+}
+.sparkDot {
+  fill: var(--green);
+}
+.gpuVisual {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.ringWrap {
+  flex: 0 0 auto;
+  line-height: 0;
+}
+.ringTrack {
+  fill: none;
+  stroke: var(--light);
+  stroke-width: 5.5;
+}
+.ringFill {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 5.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.25s ease;
+}
+.ringWrap.mid .ringFill {
+  stroke: #d9822b;
+}
+.ringWrap.high .ringFill {
+  stroke: var(--danger);
+}
+.ringText {
+  fill: var(--ink);
+  font: 700 11px/1 system-ui, sans-serif;
+}
+.ringSub {
+  fill: var(--muted);
+  font: 600 7.5px/1 system-ui, sans-serif;
+  letter-spacing: 0.04em;
+}
+.gpuStats {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+.gpuStats strong {
+  font-size: 13px;
+  font-weight: 640;
+}
+.sensorPills,
+.chipRow,
+.metaChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.sensorPill,
+.metaChip,
+.protoBadge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--neutral);
+  color: var(--tag);
+  white-space: nowrap;
+}
+.protoBadge,
+.activeChip {
+  background: var(--light);
+  color: var(--green);
+}
+.serviceHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.metaChips {
+  margin-top: 4px;
+}
+#allocations {
+  padding: 0 22px 18px;
+}
+#allocations:empty {
+  padding: 0;
+}
+.allocMap {
+  background: var(--footer);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 13px 15px;
+  display: grid;
+  gap: 10px;
+}
+.allocHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.allocHead strong {
+  font-size: 13px;
+  font-weight: 640;
+}
+.allocRow {
+  display: grid;
+  grid-template-columns: 148px 1fr;
+  align-items: center;
+  gap: 12px;
+}
+.allocLabel strong {
+  display: block;
+  font-size: 13px;
+}
+.allocBar {
+  height: 14px;
+  border-radius: 999px;
+  background: var(--light);
+  border: 1px solid var(--line);
+  display: flex;
+  overflow: hidden;
+  gap: 1px;
+}
+.allocBar i {
+  display: block;
+  height: 100%;
+  min-width: 3px;
+}
+.allocLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.legendItem i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+.legendFree {
+  background: var(--light);
+  border: 1px solid var(--line);
+}
+.panelMeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#serviceFilter {
+  width: 185px;
+  margin: 0;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.presetBar {
+  background: var(--footer);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 11px 13px;
+  margin-bottom: 14px;
+  display: grid;
+  gap: 8px;
+}
+button.chip {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 560;
+  border-radius: 999px;
+  background: var(--surface);
+}
+button.chip.selected {
+  background: var(--green);
+  color: var(--button-text);
+  border-color: transparent;
+}
+.hintInline {
+  font-weight: 500;
+  color: var(--green);
+  margin-left: 6px;
+  font-size: 12px;
+}
+#advancedSettings {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+#advancedSettings > summary {
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 13px;
+}
+.compactFieldset {
+  border-bottom: 0;
+  margin-bottom: 0;
+  padding-bottom: 4px;
+}
+.guidedBox {
+  margin: 12px 0;
+  padding: 13px;
+  background: var(--footer);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  display: grid;
+  gap: 10px;
+}
+.guidedBox textarea {
+  font: inherit;
+  font-size: 14px;
+}
+.guidedRow {
+  display: flex;
+  align-items: end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.guidedRow label {
+  flex: 1;
+  min-width: 140px;
+}
+.guidedRow .check {
+  padding: 9px 0;
+}
+input[type="range"] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--green);
+}
+#detectCanvas {
+  width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #111;
+}
+#rawBodyWrap > summary {
+  margin-top: 8px;
+}
+@media (max-width: 620px) {
+  .allocRow {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+  #allocations {
+    padding: 0 15px 15px;
+  }
+  #serviceFilter {
+    width: 100%;
+  }
+}

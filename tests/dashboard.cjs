@@ -11,24 +11,30 @@ const { chromium } = require("playwright-core"),
     });
     // Documentation screenshots use fixed synthetic telemetry only.
     if (process.env.DOC_SCREENSHOTS === "1") {
+      let tick = 0;
+      const cpuCurve = [12, 16, 22, 19, 25, 21, 18];
+      const gpu0Curve = [4, 12, 24, 18, 14, 11, 8];
+      const gpu1Curve = [2, 5, 9, 6, 4, 3, 2];
       await page.route("**/admin/status", async (route) => {
         const response = await route.fetch();
         const json = await response.json();
+        const idx = Math.min(tick++, cpuCurve.length - 1);
         json.host = {
           sampled_ms: Date.now(),
           threads: 24,
-          cpu_percent: 18,
+          cpu_percent: cpuCurve[idx],
           ram_total_mib: 65536,
-          ram_available_mib: 51200,
+          ram_available_mib: 51200 - idx * 256,
           gpus: ["gpu-a", "gpu-b"].map((id, i) => ({
             id,
             name: "Example GPU",
             total_mib: 16384,
-            free_mib: 14336 + i * 1024,
-            utilization: 8 - i * 6,
-            temperature: 42 - i * 3,
-            fan: 30,
-            watts: 23 - i * 5,
+            free_mib: i === 0 ? 12288 : 13312,
+            utilization: i === 0 ? gpu0Curve[idx] : gpu1Curve[idx],
+            temperature: 44 - i * 4,
+            fan: 32 - i * 4,
+            watts: 26 - i * 6,
+            compute_mib: 4096,
           })),
         };
         await route.fulfill({ response, json });
@@ -45,6 +51,7 @@ const { chromium } = require("playwright-core"),
     await page.waitForSelector("#rows .item");
 
     await page.waitForSelector("#meters progress");
+    await page.waitForSelector("#meters .sparkline");
     await page.click("#resources");
     await page.click("#detect");
     assert(await page.isChecked("#live"));
@@ -53,8 +60,10 @@ const { chromium } = require("playwright-core"),
     await page.click("#budgetForm button.primary");
     await page.waitForSelector("#limits", { state: "hidden" });
     await page.click("#add");
-    await page.fill("[name=id]", "vision");
+    // Verify auto-slug from Display name and quick-pick memory chips.
     await page.fill("[name=name]", "Object detection");
+    assert.equal(await page.inputValue("[name=id]"), "object-detection");
+    await page.fill("[name=id]", "vision");
     await page.selectOption("#interface", "custom");
     await page.setInputFiles("#upload", "examples/detection.yaml");
     await page.waitForSelector("#routes input");
@@ -67,7 +76,8 @@ const { chromium } = require("playwright-core"),
     assert.equal(await page.locator("#routes input:checked").count(), 3);
     await page.locator("#routes input").last().uncheck();
     await page.fill("#count", "2");
-    await page.fill("#vram", "4096");
+    await page.click('#vramPicks button[data-vram="4096"]');
+    assert.equal(await page.inputValue("#vram"), "4096");
     await page.fill("#ram", "2048");
     await page.fill("#cpu", "2");
     await page.click("#save");
@@ -83,11 +93,15 @@ const { chromium } = require("playwright-core"),
     await page.waitForFunction(
       () => document.querySelectorAll("#rows .tag.ready").length === 2,
     );
-    if (process.env.DOC_SCREENSHOTS === "1")
+    if (process.env.DOC_SCREENSHOTS === "1") {
+      // Allow a few synthetic telemetry polls so SVG sparklines display a realistic curve.
+      await page.waitForTimeout(3200);
+      await page.waitForSelector("#allocations .allocBar");
       await page.screenshot({
         path: "docs/images/dashboard.png",
         fullPage: true,
       });
+    }
     await page.selectOption("#theme", "dark");
     if (process.env.DOC_SCREENSHOTS === "1")
       await page.screenshot({
@@ -262,27 +276,28 @@ const { chromium } = require("playwright-core"),
     );
     await page.click("#exitApi");
     await page.click("#add");
-    await page.fill("[name=id]", "tts");
-    await page.fill("[name=name]", "Thai speech");
-    await page.selectOption("#interface", "speech");
+    await page.click('#presetButtons button[data-preset="speech"]');
+    assert.equal(await page.inputValue("#interface"), "speech");
     assert.equal(await page.inputValue("[name=backend]"), "http");
-    await page.fill("[name=port]", "18601");
-    await page.fill("[name=aliases]", "makham-tts");
-    await page.fill("[name=model]", "makham-tts");
+    assert.equal(await page.inputValue("[name=aliases]"), "makham-tts");
+    assert.equal(await page.inputValue("[name=model]"), "makham-tts");
     await page.click("#save");
     await page.click("#add");
-    await page.fill("[name=id]", "det");
-    await page.fill("[name=name]", "Object detector");
-    await page.selectOption("#interface", "detection");
+    await page.click('#presetButtons button[data-preset="detection"]');
+    assert.equal(await page.inputValue("#interface"), "detection");
     assert.equal(await page.inputValue("[name=backend]"), "http");
-    await page.fill("[name=port]", "18602");
-    await page.fill("[name=aliases]", "rtdetr-r18vd");
-    await page.fill("[name=model]", "rtdetr-r18vd");
     await page.click("#save");
     await page.waitForSelector("#rows .item:nth-child(4)");
+    await page.waitForSelector("#serviceFilter", { state: "visible" });
     await action(2, "API");
     assert(
       (await page.textContent("#endpoint")).endsWith("/v1/audio/speech"),
+    );
+    await page.waitForSelector("#guidedSpeech", { state: "visible" });
+    await page.fill("#gSpeechText", "Hello ServeShiftAI");
+    assert.equal(
+      JSON.parse(await page.inputValue("#payload")).input,
+      "Hello ServeShiftAI",
     );
     await page.click("#exitApi");
     await action(3, "API");

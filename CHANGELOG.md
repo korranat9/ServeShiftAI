@@ -4,6 +4,7 @@
 
 ### Added
 
+- Upgraded dashboard UX with inline SVG telemetry sparklines, CPU/RAM/VRAM radial gauges, per-GPU memory allocation map, one-click service presets, auto-slug IDs, common port/readiness dropdowns, GiB/duration quick-picks, catalog import and guided API explorer forms with detection bounding-box overlays.
 - Deterministic single-binary release packaging (`scripts/package.sh`), GitHub Actions CI/release workflows, `systemd` system/user units (`packaging/`), `NOTICE` and automated permissive dependency/license auditing (`scripts/audit_deps.py`).
 - Distribution documentation: permissions and supervision guide, compatibility matrix, engine adapter guide, release performance baselines separating gateway overhead from model inference and ADR 0007.
 - Linux `systemd` cgroup descendant cleanup verification (`tests/supervisor_recovery.py`), physical host reboot recovery drill (`tests/reboot_drill.py`) and real-engine overhead benchmark (`tests/benchmark_engines.py`).

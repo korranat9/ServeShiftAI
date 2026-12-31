@@ -7,7 +7,8 @@ let selectedService,
   accessKey = "",
   runController,
   authController,
-  audioUrl;
+  audioUrl,
+  detectImageUrl;
 const SAMPLE_PNG_URI =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const verbHasBody = (method) => ["POST", "PUT", "PATCH"].includes(method);
@@ -125,9 +126,88 @@ function clearAudio() {
   $("downloadAudio").removeAttribute("href");
   $("audioPreview").hidden = true;
 }
+function clearDetectCanvas() {
+  if (detectImageUrl) URL.revokeObjectURL(detectImageUrl);
+  detectImageUrl = null;
+  $("detectCanvas").hidden = true;
+  $("detectBadges").replaceChildren();
+}
+function dataUriToBlobUrl(uri) {
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(uri || "");
+  if (!match) return null;
+  const bin = atob(match[2].replace(/\s+/g, ""));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes], { type: match[1] }));
+}
+function drawDetections(dataUri, items = []) {
+  clearDetectCanvas();
+  const url = dataUriToBlobUrl(dataUri);
+  if (!url) return;
+  detectImageUrl = url;
+  const img = new Image();
+  img.onload = () => {
+    if (detectImageUrl !== url) return;
+    if (img.naturalWidth <= 2 && img.naturalHeight <= 2 && !items.length)
+      return;
+    const canvas = $("detectCanvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    const colors = [
+      "#176151",
+      "#2f8f7b",
+      "#e06c3a",
+      "#3f7ae0",
+      "#a84ab8",
+      "#d6455d",
+    ];
+    const lw = Math.max(2, Math.round(Math.min(canvas.width, canvas.height) / 140));
+    const fontPx = Math.max(12, Math.round(canvas.width / 38));
+    ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
+    items.forEach((d, idx) => {
+      const b = d.box;
+      if (!b) return;
+      const color = colors[idx % colors.length];
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lw;
+      const w = Math.max(1, b.x2 - b.x1);
+      const h = Math.max(1, b.y2 - b.y1);
+      ctx.strokeRect(b.x1, b.y1, w, h);
+      const text =
+        d.label +
+        (typeof d.confidence === "number"
+          ? " " + Math.round(d.confidence * 100) + "%"
+          : "");
+      const tw = ctx.measureText(text).width + 10;
+      const th = fontPx + 8;
+      const ty = Math.max(0, b.y1 - th);
+      ctx.fillStyle = color;
+      ctx.fillRect(b.x1, ty, tw, th);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(text, b.x1 + 5, ty + fontPx);
+    });
+    canvas.hidden = false;
+    $("detectBadges").replaceChildren(
+      ...items.map((d) =>
+        node(
+          "span",
+          d.label +
+            (typeof d.confidence === "number"
+              ? " · " + Math.round(d.confidence * 100) + "%"
+              : ""),
+          "metaChip activeChip",
+        ),
+      ),
+    );
+  };
+  img.src = url;
+}
 function resetAuthorization() {
   closeVideo();
   clearAudio();
+  clearDetectCanvas();
   authController?.abort();
   runController?.abort();
   accessKey = "";
@@ -191,6 +271,99 @@ $("forget").onclick = () => {
   resetAuthorization();
   renderOperation();
 };
+function syncGuidedFromPayload() {
+  let data;
+  try {
+    data = JSON.parse($("payload").value || "{}");
+  } catch {
+    return;
+  }
+  const p = currentOperation?.path;
+  if (p === "/v1/chat/completions" || p === "/v1/responses") {
+    $("gChatPrompt").value =
+      p === "/v1/responses"
+        ? typeof data.input === "string"
+          ? data.input
+          : ""
+        : data.messages?.[0]?.content || "";
+    $("gChatStream").checked = !!data.stream;
+    $("gChatTokens").value =
+      (p === "/v1/responses" ? data.max_output_tokens : data.max_tokens) || 256;
+  } else if (p === "/v1/audio/speech") {
+    $("gSpeechText").value = data.input || "";
+    if ([...$("gSpeechVoice").options].some((o) => o.value === data.voice))
+      $("gSpeechVoice").value = data.voice;
+    if (data.response_format) $("gSpeechFormat").value = data.response_format;
+    $("gSpeechSpeed").value = data.speed ?? 1.0;
+    $("gSpeechSpeedVal").textContent =
+      Number($("gSpeechSpeed").value).toFixed(2) + "×";
+  } else if (p === "/v1/embeddings") {
+    $("gEmbedTexts").value = Array.isArray(data.input)
+      ? data.input.join("\n")
+      : data.input || "";
+    $("gEmbedFormat").value = data.encoding_format || "float";
+  } else if (p === "/v1/detections") {
+    $("gDetectThresh").value = data.threshold ?? 0.5;
+    $("gDetectThreshVal").textContent = Number($("gDetectThresh").value).toFixed(
+      2,
+    );
+    $("gDetectMax").value = data.max_detections ?? 20;
+  }
+}
+function updatePayloadFromGuided() {
+  let data;
+  try {
+    data = JSON.parse($("payload").value || "{}");
+  } catch {
+    data = structuredClone(currentOperation.input?.body || {});
+  }
+  const p = currentOperation?.path;
+  if (p === "/v1/chat/completions") {
+    data.messages = [{ role: "user", content: $("gChatPrompt").value }];
+    data.stream = $("gChatStream").checked;
+    data.max_tokens = Number($("gChatTokens").value) || 256;
+  } else if (p === "/v1/responses") {
+    data.input = $("gChatPrompt").value;
+    data.stream = $("gChatStream").checked;
+    data.store = false;
+    data.max_output_tokens = Number($("gChatTokens").value) || 256;
+  } else if (p === "/v1/audio/speech") {
+    data.input = $("gSpeechText").value;
+    data.voice = $("gSpeechVoice").value;
+    data.response_format = $("gSpeechFormat").value;
+    data.speed = Number($("gSpeechSpeed").value);
+    $("gSpeechSpeedVal").textContent = data.speed.toFixed(2) + "×";
+  } else if (p === "/v1/embeddings") {
+    const lines = $("gEmbedTexts")
+      .value.split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    data.input = lines.length ? lines : [""];
+    data.encoding_format = $("gEmbedFormat").value;
+  } else if (p === "/v1/detections") {
+    data.threshold = Number($("gDetectThresh").value);
+    $("gDetectThreshVal").textContent = data.threshold.toFixed(2);
+    data.max_detections = Number($("gDetectMax").value) || 20;
+  }
+  $("payload").value = JSON.stringify(data, null, 2);
+  previewRequest();
+}
+for (const id of [
+  "gChatPrompt",
+  "gChatStream",
+  "gChatTokens",
+  "gSpeechText",
+  "gSpeechVoice",
+  "gSpeechFormat",
+  "gSpeechSpeed",
+  "gEmbedTexts",
+  "gEmbedFormat",
+  "gDetectThresh",
+  "gDetectMax",
+]) {
+  $(id).addEventListener("input", updatePayloadFromGuided);
+  $(id).addEventListener("change", updatePayloadFromGuided);
+}
 function renderOperation() {
   const op = (currentOperation = operations[Number($("operation").value)]);
   $("verb").textContent = op.method;
@@ -240,13 +413,26 @@ function renderOperation() {
     !op.studio &&
     (verbHasBody(op.method) ||
       (op.method === "DELETE" && input.body !== undefined));
+  const isChat =
+    op.path === "/v1/chat/completions" || op.path === "/v1/responses";
+  const isSpeech = op.path === "/v1/audio/speech";
+  const isEmbed = op.path === "/v1/embeddings";
+  const isDetect = op.path === "/v1/detections";
+  const hasGuided = isChat || isSpeech || isEmbed || isDetect;
+  $("guidedChat").hidden = !isChat;
+  $("guidedSpeech").hidden = !isSpeech;
+  $("guidedEmbed").hidden = !isEmbed;
+  $("detectHelper").hidden = !isDetect;
+  $("rawBodyWrap").hidden = !showBody;
+  $("rawBodyWrap").open = showBody && !hasGuided;
   $("bodyLabel").hidden = !showBody;
-  $("detectHelper").hidden = op.path !== "/v1/detections";
   $("detectFile").value = "";
   clearAudio();
+  clearDetectCanvas();
   $("studio").hidden = !op.studio;
   $("execute").textContent = op.studio ? "Generate video" : "Try it out";
   if (op.studio) setupStudio();
+  if (hasGuided) syncGuidedFromPayload();
   $("responseExample").hidden = op.example === undefined;
   $("exampleText").textContent = JSON.stringify(op.example ?? null, null, 2);
   $("apiError").textContent =
@@ -277,7 +463,10 @@ function setScheme() {
 }
 $("scheme").onchange = setScheme;
 $("operation").onchange = $("resetRequest").onclick = renderOperation;
-$("payload").oninput = previewRequest;
+$("payload").oninput = () => {
+  syncGuidedFromPayload();
+  previewRequest();
+};
 function buildUrl() {
   let path = currentOperation.path;
   const query = new URLSearchParams();
@@ -365,6 +554,7 @@ $("detectFile").onchange = () => {
       const data = JSON.parse($("payload").value || "{}");
       data.image = reader.result;
       $("payload").value = JSON.stringify(data, null, 2);
+      drawDetections(reader.result, []);
       previewRequest();
     } catch {
       $("apiError").textContent = "Check the JSON request body first.";
@@ -396,10 +586,11 @@ $("apiForm").onsubmit = async (event) => {
       ...upstreamHeaders(),
     };
     let body;
-    if (!$("bodyLabel").hidden && $("payload").value.trim()) {
+    let parsedReq = null;
+    if (!$("rawBodyWrap").hidden && $("payload").value.trim()) {
       body = $("payload").value;
       try {
-        JSON.parse(body);
+        parsedReq = JSON.parse(body);
       } catch {
         throw Error("Check the JSON request body.");
       }
@@ -485,7 +676,16 @@ $("apiForm").onsubmit = async (event) => {
     }
     if (type === "application/json")
       try {
-        raw = JSON.stringify(JSON.parse(raw), null, 2);
+        const parsed = JSON.parse(raw);
+        if (
+          res.ok &&
+          currentOperation.path === "/v1/detections" &&
+          parsedReq?.image &&
+          Array.isArray(parsed.data)
+        ) {
+          drawDetections(parsedReq.image, parsed.data);
+        }
+        raw = JSON.stringify(parsed, null, 2);
       } catch {}
     if (!request.signal.aborted)
       $("responseBody").textContent = raw || "Empty response";

@@ -135,6 +135,8 @@ async function loadWorkflowMeta() {
       operations[0].input.body = { prompt: data.prompt };
       if (currentOperation === operations[0]) {
         $("studio").hidden = true;
+        $("rawBodyWrap").hidden = false;
+        $("rawBodyWrap").open = true;
         $("bodyLabel").hidden = false;
         $("execute").textContent = "Submit workflow";
         $("routeSummary").textContent = data.workflow.name;

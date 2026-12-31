@@ -132,6 +132,7 @@ pub fn routes(
     Router::new().merge(inference).merge(control)
         .route("/health",get(||async{Json(json!({"ok":true}))}))
         .route("/",get(||async{Html(include_str!("../../../web/index.html"))}))
+        .route("/charts.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/charts.js"))}))
         .route("/video.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],concat!("const wanGraph=",include_str!("../../../examples/video/wan.json"),";",include_str!("../../../web/video.js")))}))
         .route("/explorer.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/explorer.js"))}))
         .route("/app.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/app.js"))}))
