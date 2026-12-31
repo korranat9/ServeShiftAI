@@ -23,8 +23,14 @@ and refuses redirects. It never follows client-selected URLs or copies client
 authorization headers. There are no synthetic keepalives or gateway retries.
 Adjust client timeouts for cold starts. A client SDK may retry independently.
 
-No Responses, file upload, embeddings, ComfyUI or other adapters are currently
-implemented. Disable client-side retries when testing non-idempotent work.
+Dedicated Responses, file upload, embeddings and ComfyUI adapters remain future work. Disable client-side retries when testing non-idempotent work.
+
+## API descriptions
+
+The inference token authorizes `GET /openapi.json` for enabled services.
+The administrator token authorizes `GET /admin/services/{id}/openapi.json`
+for a single AI service, including a disabled definition for review.
+[API explorer](explorer.md) documents the schemas and authentication flow.
 
 ## Administration
 
@@ -80,19 +86,17 @@ encoded segments and extra slashes are rejected. A literal beats a template
 for mock responses. Duplicate method and template shapes are invalid.
 Unregistered operations fail before admission. A mock returns the saved JSON
 or an empty 204/205. HTTP and managed controllers remove the service prefix,
-preserve the query and body, and forward only Accept and Content-Type from
-the client headers. The 8 MiB request limit and streaming rules still apply.
+preserve the query and body, and forward Accept and Content-Type. Approved security schemes can translate [separate upstream credentials](explorer.md#authentication-beyond-the-gateway). The 8 MiB request limit and streaming rules still apply.
 
 `POST /admin/openapi` accepts raw UTF-8 JSON or YAML up to 512 KiB.
 Supported inputs are Swagger 2.0 and OpenAPI 3.0.x or 3.1.x. It returns route
 candidates only. The compiler uses the lowest explicit numeric 2xx response,
 JSON examples or a bounded subset of schema properties, defaults, enums and
 primitive types. Unsupported schema constructs can produce empty objects.
-Only local JSON pointers are resolved. Server URLs, base paths, security
-schemes and extensions never configure connections. Review paths explicitly.
+Only local JSON pointers are resolved. Server URLs, base paths and extensions never configure connections. Supported security declarations select credential translation on approved routes. Review paths explicitly.
 No request schema validation or asynchronous job tracking is implied.
-Maximum 64 operations per service, 16 KiB per example and 256 KiB combined
-examples per preview.
+Maximum 64 operations per service, 16 KiB per example and 256 KiB of combined
+input metadata and response examples per preview.
 
 ## Controls and capacity
 
@@ -117,3 +121,20 @@ Legacy registries load with simulated defaults and zero resource requests.
   "resources": {"cpu_threads":4,"ram_mib":8192,"gpu_count":1,"vram_mib":6144,"gpu_ids":["gpu-a"],"exclusive":false}
 }
 ```
+
+## Idle policy
+
+A service may set `idle` to the following object. Omitting it retains the
+on-demand lifecycle. Only mock or managed foreground workers are supported.
+Use empty model, aliases and operations, port zero and a separate trusted
+port-zero launch profile for real workers. An optional absolute `work_dir`
+in the profile sets the working directory and HOME for its child.
+
+```json
+{"delay_ms":15000,"preemptible":true,"whole_host":false,"restart_ms":0}
+```
+
+Delay is 100 to 86,400,000 ms. The retry interval is zero or 1,000 to
+86,400,000 ms. Stop pauses persistently and auto resumes scheduling. No
+manual start, drain, HTTP probe or inference route is exposed for a worker.
+Status reports an optional idle_wait_ms countdown. See [idle policy](idle.md).

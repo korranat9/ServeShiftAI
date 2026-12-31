@@ -94,3 +94,18 @@ checks and the two-device admission check. The measured fixture cold call took
 median was 1.111 ms. Idle gateway RSS was 13,004 KiB. The three-second CPU
 sample was 0.333% of one core and excludes the NVIDIA utility subprocess.
 This is a single development run. Repeat before comparing deployments.
+
+## Phase 2 hardware and ownership
+
+The [Basalt example](basalt.md) explains the opt-in hardware checks and records
+a physical handoff with a streamed vision request. The default test suite
+uses synthetic workloads. Only the Linux test for abrupt daemon termination
+requires Linux parent-death signaling. The hardware tests need separate
+operator authorization and quiet cards.
+
+For API review test both the positive and negative authorization paths.
+Verify that an inference-only client cannot read the administrator route.
+Check independent upstream Bearer, Basic and header API keys against the local
+fixture. Validate the downloaded descriptions with an OpenAPI 3.0 validator.
+Verify that copied cURL contains credential placeholders, and close and reopen
+the API dialog to check that credentials are cleared.

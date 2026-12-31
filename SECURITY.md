@@ -15,3 +15,13 @@ only local schema pointers. Treat exported hardware identifiers as private.
 Live measurements are advisory. They cannot prevent external allocations,
 enforce CPU quotas or constrain an uncooperative process. A managed program
 can execute in simulation mode. Use the mock controller for synthetic work.
+
+Auto-start is restricted to registered idle definitions. Approve only trusted
+foreground executables and directories. Linux process launches require
+`/usr/bin/setpriv`. A child inherits the registry lock through standard input
+and can prevent restart while it remains alive. Review [ownership and recovery](docs/adr/0004-idle-workers.md).
+
+The [API explorer](docs/explorer.md) keeps credentials in memory. An approved
+custom route may send a separately provided upstream credential. A malicious
+or misconfigured upstream can echo data. Protect local services, avoid secrets
+in request examples and do not share responses without review.

@@ -4,6 +4,9 @@ Start with the [local demo](quickstart.md). The browser and CLI both call the
 same loopback admin API. Both require the daemon's administrator credential.
 Client traffic uses a separate inference credential.
 
+See the [API explorer](explorer.md) for authenticated requests and the
+[idle guide](idle.md) for background work.
+
 ## Everyday controls
 
 Select **System**, **Light** or **Dark** before or after login. Only the theme
@@ -79,7 +82,7 @@ coexist. A bigger slot limit leaves memory checks in effect.
 - A request for two devices at 8192 MiB each needs two distinct eligible GPUs. Picking only one eligible GPU makes that configuration invalid.
 - Leave device selection empty for best fit. Select IDs to restrict placement. Choose **Reserve entire devices** to prevent sharing with other scheduled services.
 - For example, two services requesting 4096 MiB each can share one 14336 MiB GPU. A third service needing 12288 MiB can use the other one if slots, CPU and RAM allow.
-- Requests wait for capacity until the queue deadline. Manual starts require immediate capacity. Inspect queue reasons, pins and active requests before changing limits.
+- Requests wait for capacity until the queue deadline. Manual starts can wait for eligible interruptible workers to yield. Other conflicts require available capacity. Inspect queue reasons, pins and active requests before changing limits.
 
 **Use detected hardware** fills the budget and selects live admission.
 Review the figures, remove devices intended for unrelated tasks and lower the

@@ -15,10 +15,16 @@ See the [validation guide](validation.md) for reproducible checks and their limi
 - [x] Read CPU, RAM and NVIDIA metrics, expose them through the dashboard and CLI and support configurable per-device headroom.
 - [x] Verify shared and exclusive reservations, CPU and RAM limits, atomic multi-GPU placement and targeted eviction with mocks.
 - [x] Exercise admission on two real NVIDIA devices using synthetic services and measured availability.
-- [ ] Verify CUDA device binding, workload memory growth, release latency and external pressure with isolated foreground engines.
-- [ ] Reconcile after failures and machine restart. Add opt-in idle tasks, manual pause, non-preemptible leases and verified handoff. Prove an unrelated task on another card survives.
+- [x] Verify CUDA device binding, workload memory growth, release latency and external pressure with isolated foreground engines.
+- [x] Add opt-in idle tasks, manual pause, non-preemptible leases and verified handoff. Prove an unrelated task on another card survives.
+- [x] Exercise child exit, failed graceful stop, restart delay, registry reload and abrupt Linux daemon exit. Re-evaluate live telemetry before restarting workers.
+- [ ] Repeat recovery on a dedicated rebootable host and verify additional process supervisors. Physical host reboot and arbitrary descendant recovery remain unverified.
+
+See the [two-card exercise](basalt.md) and [worker ownership limits](adr/0004-idle-workers.md).
 
 ## Phase 3 · Protocols and asynchronous work
+
+- [x] Expose a service API explorer with gateway authorization, supported upstream credentials, request examples, streamed previews and OpenAPI 3.0.3 export.
 
 - [x] Import a bounded OpenAPI and Swagger subset, preview examples, publish selected mock routes or forward synchronous HTTP requests to trusted loopback services.
 - [ ] Verify native adapters for embeddings, Responses, ComfyUI queues, WebSockets, speech and detection with real backends.

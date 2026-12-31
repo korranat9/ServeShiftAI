@@ -6,11 +6,13 @@ One daemon hosts an HTTP boundary and a single scheduling authority. Integration
 flowchart LR
     App --> API[Models, chat and custom routes]
     Web[Local dashboard] --> Admin[Admin API]
+    Web --> API
     CLI --> Admin
     Planner --> Registry[(SQLite)]
     Sampler[Host and GPU measurements] --> Planner
     Admin --> Planner[Admission and leases]
     API --> Planner
+    Idle[Idle policy] --> Planner
     Planner --> Lifecycle[Mock, HTTP or child controller]
     Lifecycle --> Backend[Local engine]
     API -->|request with lease| Backend
@@ -35,4 +37,4 @@ Dependencies flow from daemon to runtime to registry. The registry also exposes 
 6. A registry revision is a complete snapshot. Stale editors must reload.
 7. Authentication and request limits precede admission. No secret or prompt belongs in logs or dashboards.
 
-See [ADR 0001](adr/0001-foundation.md) for the initial design, [ADR 0002](adr/0002-lifecycle-and-admission.md) for lease ownership and [ADR 0003](adr/0003-placement.md) for live placement.
+See [ADR 0001](adr/0001-foundation.md) for the initial design, [ADR 0002](adr/0002-lifecycle-and-admission.md) for lease ownership and [ADR 0003](adr/0003-placement.md) for live placement. [ADR 0004](adr/0004-idle-workers.md) describes preemption and recovery.

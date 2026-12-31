@@ -12,3 +12,6 @@
 - System, light and dark themes, host monitoring and per-service CPU, RAM, affinity and VRAM settings.
 - Optional live admission from CPU, RAM and NVIDIA measurements with atomic placement across devices.
 - Custom HTTP route selection, OpenAPI and Swagger preview, manual route creation and JSON examples.
+- Opt-in foreground idle workers, retriable exits, targeted yield, pause and resume, post-exit telemetry checks and a Linux parent-death guard.
+- A two-GPU Basalt configuration generator, a CUDA worker and opt-in physical acceptance tests for Muse Glimmer 1.5.
+- Per-service API explorer, OpenAPI descriptions, request templates, separate gateway and upstream authentication and a chat test.

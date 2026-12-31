@@ -4,7 +4,7 @@
 
 ServeShiftAI is a self-hosted Rust gateway for workstations and home servers. A client asks for a model by name. The gateway finds its service, waits for capacity, starts the service when needed and forwards the request when the backend is ready. Requests sharing a cold service share one startup.
 
-> Phase 1 development preview. Simulation is the default. Opt-in live admission uses CPU, RAM and per-GPU measurements. Reservations cannot enforce hardware isolation.
+> Phase 2 development preview. Simulation is the default. Opt-in live admission uses CPU, RAM and per-GPU measurements. Reservations cannot enforce hardware isolation.
 
 ## Why this exists
 
@@ -44,7 +44,16 @@ controlled test child. Start without `--demo` for an empty new registry.
 | Shared scheduling | CPU, RAM and atomic per-device VRAM budgets, priority aging, bounded queues and idle release. |
 | Lifecycle | Mock, external loopback HTTP or a trusted foreground child. Live mode passes assigned device UUIDs to managed CUDA children. |
 
+## Use two GPUs
+
+The [Basalt and Muse Glimmer walkthrough](docs/basalt.md) covers a real 30B model split across two 16 GB NVIDIA cards, optional CUDA background work and measured handoff times. Idle work is off by default. A worker can yield only when its operator allows interruption. The scheduler waits for process exit and a new memory sample before admitting a replacement.
+
+Open **API** beside an AI service to see its full URL, authorize with a client token, run an example request or copy cURL. The [API explorer guide](docs/explorer.md) explains separate upstream credentials and downloadable OpenAPI descriptions.
+
 ## Project map
+
+- [Idle workloads](docs/idle.md) covers grace periods, retry policy and manual pause.
+- [Hardware example](docs/basalt.md) includes setup, test commands and measurement limits.
 
 - [Operator guide](docs/operator.md) covers Dashboard controls, CLI examples and resource planning.
 - [HTTP contract](docs/api.md) lists endpoints, permissions, fields and errors.

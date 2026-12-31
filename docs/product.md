@@ -18,6 +18,6 @@ Opt-in live admission combines stable device identities, per-device memory and m
 
 ## Beyond the first release
 
-A future, explicitly enabled idle service can make spare capacity useful. It must be registered and declare safe interruption or a non-preemptible lease. The scheduler must verify release and apply grace periods before resuming. Wallets, mining logic, profitability decisions and marketplace commitments stay outside the product.
+An explicitly enabled [idle worker](idle.md) can use spare capacity. It declares whether it may yield. The scheduler checks release and applies a grace period before resuming. Wallets, mining logic, profitability decisions and marketplace commitments stay outside the product.
 
 Later adapters may support embeddings, Responses, speech, detection, reranking and ComfyUI. Asynchronous work needs durable job tracking beyond an HTTP response. The gateway should preserve each protocol's semantics, including WebSockets and result retrieval where required.

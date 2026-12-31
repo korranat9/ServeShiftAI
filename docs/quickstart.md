@@ -2,7 +2,7 @@
 
 ## Requirements
 
-Use a recent stable Rust toolchain with Cargo, a C compiler for bundled SQLite and an unprivileged Unix account. Linux is the first deployment target. macOS works for the mock and loopback development path. The daemon uses Unix process signals. No Python, frontend build pipeline, GPU or inference engine is required at runtime.
+Use a recent stable Rust toolchain with Cargo, a C compiler for bundled SQLite and an unprivileged Unix account. Linux is the first deployment target. macOS works for the mock and loopback development path. The daemon uses Unix process signals. On Linux, managed children require /usr/bin/setpriv from util-linux. No Python, frontend build pipeline, GPU or inference engine is required at runtime.
 
 ## Start with the synthetic service
 
