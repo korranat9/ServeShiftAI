@@ -65,6 +65,8 @@ Operators choose model weights, quantization and inference engines, then configu
 ## Phase 8 · Usage and operations
 
 - [x] Report named-account service admissions today and over 30 UTC days.
-- [ ] Persist bounded GPU telemetry history beyond the current browser session.
-- [ ] Enforce configurable quotas and rate limits before starting workloads.
-- [ ] Deliver opt-in operational alerts.
+- [x] Persist bounded GPU telemetry history beyond the current browser session.
+- [x] Enforce configurable quotas and rate limits before starting workloads.
+- [x] Deliver opt-in operational alerts.
+
+See [operations and verification](adr/0013-operations.md).

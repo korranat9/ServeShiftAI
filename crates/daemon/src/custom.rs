@@ -145,6 +145,7 @@ pub async fn handle(
             .ok_or(Problem(StatusCode::NOT_FOUND, "not_found"))?;
         upstream_auth(service, &method, path, &headers)?;
     }
+    access.reserve(&who).await?;
     let lease = app.scheduler.route(id, path, method.as_str()).await?;
     let credential = upstream_auth(&lease.service, &method, path, &headers)?;
     access.record(&who, &lease.service.id).await;

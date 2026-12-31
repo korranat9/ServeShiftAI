@@ -66,6 +66,39 @@ const { chromium } = require("playwright-core"),
     }
     await page.setViewportSize({ width: 1280, height: 840 });
 
+    await page.click("#editAlerts");
+    await page.getByText("No alerts recorded.").waitFor();
+    await page.fill("#alertTemp", "81");
+    await page.check("#alertLimits");
+    await page.click("#rulesForm .primary");
+    await page.getByText("Alert rules saved.").waitFor();
+    await page.click("#opsClose");
+    await page.click("#editAlerts");
+    await page.waitForSelector("#alertView:not([inert])");
+    assert.equal(await page.inputValue("#alertTemp"), "81");
+    await page.click("#opsClose");
+    await go("overview");
+    await page.route("**/admin/gpu-history?*", (route) =>
+      route.fulfill({
+        json: {
+          now: 1800000000,
+          step: 30,
+          points: [
+            [1799999970, "a", "Test GPU", 35, 40, 67, 100],
+            [1800000000, "a", "Test GPU", 50, 42, 69, 123],
+            [1800000000, "b", "Test GPU", 10, 50, null, 90],
+          ],
+        },
+      }),
+    );
+    await page.click("#gpuHistory");
+    await page.waitForSelector("#gpuPlot svg");
+    assert.equal(await page.locator("#gpuPlot svg").count(), 2);
+    await page.selectOption("#gpuPeriod", "168");
+    await page.selectOption("#gpuMetric", "5");
+    await page.getByText("Sensor unavailable.").waitFor();
+    await page.click("#opsClose");
+    await go("settings");
     await page.click("#usage");
     await page.getByText("No requests from named accounts yet.").waitFor();
     await page.click("#manageClose");
@@ -80,6 +113,14 @@ const { chromium } = require("playwright-core"),
     assert((await page.inputValue("#issuedSecret")).startsWith("ssa_"));
     await page.click("#manageClose");
     assert(!(await page.inputValue("#issuedSecret")));
+    await page.click("#editLimits");
+    await page.selectOption("#limitUser", "tester");
+    await page.fill("#dailyQuota", "100");
+    await page.fill("#rpm", "12");
+    await page.click("#limitsForm .primary");
+    await page.getByText("Limits saved.").waitFor();
+    assert.equal(await page.inputValue("#rpm"), "12");
+    await page.click("#opsClose");
     await page.click("#grants");
     await page.locator(".grantGrid input").first().check();
     await page.getByRole("button", { name: "Save access" }).click();

@@ -5,6 +5,7 @@ mod comfy;
 mod custom;
 mod login;
 mod manage;
+mod operations;
 mod packages;
 mod schema;
 

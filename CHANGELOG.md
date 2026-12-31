@@ -11,6 +11,8 @@
 
 ### Added
 
+- Retain seven days of GPU history, enforce per-account quotas and rolling request limits, and show shared alerts with optional browser notifications.
+
 - Run an initialized gateway under the user service manager with daily snapshots, restore checks and versioned release activation.
 - Search approved packages, check resource budgets and prepare pinned public model assets from the operator CLI.
 - Review daily and rolling 30-day service admissions by account in Settings.

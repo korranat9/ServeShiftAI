@@ -120,20 +120,30 @@ pub async fn handle(
         payload["store"] = json!(false);
     }
     let alias = payload["model"].as_str().ok_or(bad)?.to_string();
-    let lease = app
+    let matches = |s: &registry::Service| {
+        s.enabled
+            && who.allows(&s.id)
+            && s.aliases.contains(&alias)
+            && match path {
+                "/v1/embeddings" => s.protocol == Protocol::Embeddings,
+                "/v1/responses" => s.protocol == Protocol::ChatResponses,
+                "/v1/audio/speech" => s.protocol == Protocol::Speech,
+                "/v1/detections" => s.protocol == Protocol::Detection,
+                _ => matches!(s.protocol, Protocol::Chat | Protocol::ChatResponses),
+            }
+    };
+    if !app
         .scheduler
-        .acquire_for(|s| {
-            who.allows(&s.id)
-                && s.aliases.contains(&alias)
-                && match path {
-                    "/v1/embeddings" => s.protocol == Protocol::Embeddings,
-                    "/v1/responses" => s.protocol == Protocol::ChatResponses,
-                    "/v1/audio/speech" => s.protocol == Protocol::Speech,
-                    "/v1/detections" => s.protocol == Protocol::Detection,
-                    _ => matches!(s.protocol, Protocol::Chat | Protocol::ChatResponses),
-                }
-        })
-        .await?;
+        .snapshot()
+        .catalog
+        .services
+        .iter()
+        .any(matches)
+    {
+        return Err(Problem(StatusCode::NOT_FOUND, "not_found"));
+    }
+    access.reserve(&who).await?;
+    let lease = app.scheduler.acquire_for(matches).await?;
     access.record(&who, &lease.service.id).await;
     if lease.service.backend == Backend::Mock {
         return Ok(mock(lease, alias, payload["stream"] == true));

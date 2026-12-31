@@ -100,6 +100,8 @@ async fn prompt(
             "unapproved_workflow",
         ));
     }
+    port(&app, &service)?;
+    access.reserve(&who).await?;
     let lease = app
         .scheduler
         .acquire_for(|s| s.id == service && s.protocol == Protocol::Comfy)

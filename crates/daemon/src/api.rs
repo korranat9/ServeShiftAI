@@ -132,6 +132,7 @@ pub fn routes(
     workflows: Workflows,
     packages: Vec<crate::packages::Package>,
 ) -> Router {
+    crate::operations::monitor(accounts.clone(), scheduler.clone());
     let login = crate::login::Login::new(accounts.clone(), port);
     let inference = Router::new()
         .merge(crate::comfy::routes())
@@ -163,6 +164,7 @@ pub fn routes(
         .route("/admin/services/{id}/{action}", post(control))
         .route("/admin/openapi", post(crate::custom::preview))
         .merge(crate::manage::routes(accounts.clone()))
+        .merge(crate::operations::routes(accounts.clone()))
         .merge(login.private())
         .merge(crate::packages::routes(packages, scheduler.clone()))
         .route_layer(middleware::from_fn_with_state(
@@ -172,6 +174,7 @@ pub fn routes(
     Router::new().merge(inference).merge(control).merge(login.public())
         .route("/health",get(||async{Json(json!({"ok":true}))}))
         .route("/",get(||async{Html(include_str!("../../../web/index.html"))}))
+        .route("/operations.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/operations.js"))}))
         .route("/charts.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/charts.js"))}))
         .route("/video.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],concat!("const wanGraph=",include_str!("../../../examples/video/wan.json"),";",include_str!("../../../web/video.js")))}))
         .route("/explorer.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/explorer.js"))}))

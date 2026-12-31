@@ -213,6 +213,7 @@ function render(s) {
   $("personalPref").hidden = !s.session;
   if (s.session) $("upgradePref").hidden = true;
   $("personalTitle").textContent = s.username || "My account";
+  updateOperations(s, canEdit);
   $("grantPref").hidden = $("usagePref").hidden = !canEdit;
   $("accessPref").hidden = s.role !== "owner";
   $("resourcePref").hidden = !canEdit;

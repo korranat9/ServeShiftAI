@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/charts.js"></script>
     <script defer src="/app.js"></script>
+    <script defer src="/operations.js"></script>
     <script defer src="/explorer.js"></script>
     <script defer src="/video.js"></script>
   </head>
@@ -135,6 +136,7 @@
             >Manage services <span aria-hidden="true">→</span></a
           >
         </div>
+        <button id="alertBadge" hidden></button>
         <div id="notice" role="status" hidden></div>
         <div id="overview">
           <div class="metrics">
@@ -165,6 +167,7 @@
             <div class="panelbar">
               <h2>Host monitor</h2>
               <span id="sample"></span>
+              <button id="gpuHistory" hidden>GPU history</button>
             </div>
             <div id="meters"></div>
             <details class="breakdown">
@@ -256,6 +259,14 @@
                 <p>Choose the services available to each user.</p>
               </div>
               <button id="grants">Service access</button>
+            </div>
+            <div class="preference" id="limitPref" hidden>
+              <div><h2>Request limits</h2><p>Set daily quotas and rate limits per account.</p></div>
+              <button id="editLimits">Manage limits</button>
+            </div>
+            <div class="preference" id="alertPref" hidden>
+              <div><h2>Alerts</h2><p>Review incidents and configure thresholds.</p></div>
+              <button id="editAlerts">Manage alerts</button>
             </div>
             <div class="preference" id="usagePref" hidden>
               <div>
@@ -1037,6 +1048,44 @@
           placeholder="Search by model, service or protocol" hidden />
         <p id="libraryEmpty" hidden>No matching packages.</p>
         <div id="manageRows"></div>
+      </div>
+    </dialog>
+    <dialog id="operations" aria-labelledby="opsTitle">
+      <div class="panelbar"><h2 id="opsTitle"></h2><button id="opsClose">Close</button></div>
+      <div class="formbody">
+        <div id="opsMessage" role="status"></div>
+        <form id="limitsForm" hidden>
+          <label>Account<select id="limitUser"></select></label>
+          <fieldset>
+            <label>Daily quota (UTC)<input id="dailyQuota" type="number" min="0" max="10000000" required /></label>
+            <label>Requests per 60 seconds<input id="rpm" type="number" min="0" max="60000" required /></label>
+          </fieldset>
+          <p id="limitCount"></p>
+          <p>Zero disables a limit. Disabling both clears counters. Each valid submission counts before scheduling, including retries and failed starts. Keys and sessions share the same limits.</p>
+          <button class="primary">Save limits</button>
+        </form>
+        <div id="alertView" hidden>
+          <form id="rulesForm">
+            <fieldset>
+              <label>GPU temperature (°C)<input id="alertTemp" type="number" min="0" max="120" required /></label>
+              <label>VRAM used (%)<input id="alertVram" type="number" min="0" max="100" required /></label>
+              <label class="check"><input type="checkbox" id="alertErrors" />Service errors</label>
+              <label class="check"><input type="checkbox" id="alertLimits" />Blocked requests</label>
+            </fieldset>
+            <p>Zero disables a threshold. Repeated alerts are grouped for 15 minutes.</p>
+            <button class="primary">Save alert rules</button>
+            <button type="button" id="notifyToggle">Enable browser notifications</button>
+          </form>
+          <div class="panelbar"><h3>Shared inbox</h3><button id="ackAlerts">Mark all read</button></div>
+          <div id="alertList"></div>
+        </div>
+        <div id="chartView" hidden>
+          <div class="opsControls">
+            <label>Period<select id="gpuPeriod"><option value="1">Last hour</option><option value="24">24 hours</option><option value="168">7 days</option></select></label>
+            <label>Metric<select id="gpuMetric"><option value="3">Utilization</option><option value="4">VRAM used</option><option value="5">Temperature</option><option value="6">Power</option></select></label>
+          </div>
+          <div id="gpuPlot"></div>
+        </div>
       </div>
     </dialog>
     <dialog id="security" aria-labelledby="securityTitle">

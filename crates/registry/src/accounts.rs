@@ -1,5 +1,7 @@
 //! Local identities and independent, revocable key scopes.
+mod operations;
 use anyhow::{Result, ensure};
+pub use operations::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
@@ -55,6 +57,7 @@ CREATE TABLE IF NOT EXISTS sessions(
 CREATE TRIGGER IF NOT EXISTS invalidate_session AFTER UPDATE ON people
 BEGIN DELETE FROM sessions WHERE uid=(SELECT uid FROM identities WHERE name=new.name); END;
 DELETE FROM sessions WHERE expires<=unixepoch();")?;
+        operations::init(&db)?;
         Ok(Self(Arc::new(Mutex::new(db))))
     }
     pub fn record_admission(&self, uid: &str, service: &str) -> Result<()> {

@@ -173,6 +173,51 @@ class Gateway(unittest.TestCase):
         self.assertEqual(self.call("/admin/grants", ADMIN, "POST",
                                    dict(action="limit", name=name, services=services))[0], 200)
 
+    def test_operational_limits_and_alerts(self):
+        alice = self.person("alice")
+        bob = self.person("bob")
+        for name in ("alice","bob"):
+            self.allow(name, ["demo"])
+        admin = self.call("/admin/setup", ADMIN, "POST",
+                          dict(name="root", password=secrets.token_hex(18)))[1]["session"]
+        password = secrets.token_hex(18)
+        self.call("/admin/accounts", ADMIN, "POST", dict(action="password", name="alice", password=password))
+        client = self.call("/auth/login", "", "POST", dict(action="login", name="alice", password=password))[1]["session"]
+        for path in ("/admin/limits","/admin/alerts","/admin/gpu-history?hours=1"):
+            self.assertEqual(self.call(path, client)[0], 403)
+            self.assertEqual(self.call(path, admin)[0], 200)
+        self.assertEqual(self.call("/admin/gpu-history?hours=999", admin)[0], 422)
+        policy = dict(name="alice",daily=2,rpm=1)
+        self.assertEqual(self.call("/admin/limits", client, "POST", policy)[0], 403)
+        self.assertEqual(self.call("/admin/limits", admin, "POST", policy)[0], 200)
+        rules = dict(temperature=80,vram=95,errors=True,denials=True)
+        self.assertEqual(self.call("/admin/alerts", admin, "POST", rules)[0], 200)
+        def submit(key):
+            return self.call("/v1/chat/completions",key,"POST",self.request)
+        self.assertEqual(self.call("/v1/chat/completions",alice,"POST",{})[0],400)
+        with concurrent.futures.ThreadPoolExecutor(5) as pool:
+            replies = list(pool.map(submit,[alice]*5))
+        self.assertEqual(sorted(code for code,_ in replies),[200,429,429,429,429])
+        self.assertEqual(submit(bob)[0],200)
+        self.assertEqual(self.call("/v1/chat/completions","","POST",self.request,
+                                   {"Authorization":"Session "+client})[1]["error"]["code"],"rate_limit_exceeded")
+        self.stop()
+        self.start()
+        self.assertEqual(submit(alice)[0],429)
+        self.assertEqual(self.status()["services"][0]["starts"],0)
+        policy["rpm"]=0
+        self.assertEqual(self.call("/admin/limits",admin,"POST",policy)[0],200)
+        self.assertEqual(submit(alice)[0],200)
+        self.assertEqual(submit(alice)[1]["error"]["code"],"daily_quota_exceeded")
+        inbox=self.call("/admin/alerts",admin)[1]
+        self.assertEqual(inbox["rules"],rules)
+        self.assertEqual(len(inbox["events"]),2)
+        self.assertEqual(self.call("/admin/alerts/ack",admin,"POST",dict(through=inbox["events"][0]["id"]))[0],200)
+        self.assertTrue(all(e["seen"] for e in self.call("/admin/alerts",admin)[1]["events"]))
+        policy["daily"]=0
+        self.call("/admin/limits",admin,"POST",policy)
+        self.assertEqual(submit(alice)[0],200)
+
     def test_password_session_grants_and_totp(self):
         import base64
         import hmac

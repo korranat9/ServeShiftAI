@@ -8,6 +8,8 @@ ServeShiftAI is a self-hosted Rust gateway for workstations and home servers. A 
 
 Use **Services → Install** for [approved model packages](docs/adr/0009-access-and-installation.md). Set up [personal accounts, service permissions, passkeys and 2FA](docs/adr/0010-account-isolation.md) under **Settings**.
 
+Review [GPU history, per-account limits and alerts](docs/adr/0013-operations.md) in Overview and Settings.
+
 ## Why this exists
 
 Imagine a chat model, an embedding service and an image generator sharing a workstation. Keeping everything resident may exhaust VRAM. Manually changing client URLs every time a service stops is tedious. ServeShiftAI separates a stable API from the services that come and go behind it. Operators choose which services it can manage. Existing AI engines perform the actual inference.

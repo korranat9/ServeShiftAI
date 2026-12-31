@@ -16,6 +16,18 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct StreamAccess(Accounts, Option<[u8; 32]>);
 impl StreamAccess {
+    pub async fn reserve(&self, who: &Identity) -> Result<(), Problem> {
+        if who.uid.is_empty() {
+            return Ok(());
+        }
+        let db = self.0.clone();
+        let uid = who.uid.clone();
+        match tokio::task::spawn_blocking(move || db.reserve_request(&uid)).await {
+            Ok(Ok(None)) => Ok(()),
+            Ok(Ok(Some(reason))) => Err(Problem(StatusCode::TOO_MANY_REQUESTS, reason)),
+            _ => Err(Problem(StatusCode::SERVICE_UNAVAILABLE, "policy_storage")),
+        }
+    }
     pub async fn record(&self, who: &Identity, service: &str) {
         if who.uid.is_empty() {
             return;
@@ -93,7 +105,7 @@ pub async fn authenticate(
             "owner" => true,
             "admin" => !matches!(
                 path,
-                "/admin/accounts" | "/admin/setup" | "/admin/setup/invite"
+                "/admin/accounts" | "/admin/limits" | "/admin/setup" | "/admin/setup/invite"
             ),
             _ if path == "/admin/me" => who.scope == "session",
             "operator" if req.method() == Method::POST => path.starts_with("/admin/services/"),

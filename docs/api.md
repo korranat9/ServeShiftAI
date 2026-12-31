@@ -264,3 +264,21 @@ Daily totals are stored by immutable account ID and service ID. Deleting an
 account removes its totals. Reusing a service ID combines its history.
 Counters start on upgrade and contain no prompts or outputs. Recording is
 best effort during database errors. These figures are unsuitable for billing.
+
+### Operations
+
+See [operations and retention](adr/0013-operations.md) for counting rules.
+All routes require console authorization.
+
+| Route | Contract |
+| --- | --- |
+| `GET /admin/limits` | Owner only. Returns account names, daily and rpm limits, used today and recent counts. |
+| `POST /admin/limits` | Owner only. Send `{"name":"alice","daily":1000,"rpm":10}`. Maximum values are 10000000 and 60000. |
+| `GET /admin/gpu-history?hours=24` | Owner or admin. Hours must be 1, 24 or 168. Returns server time, step in seconds and points ordered by time and GPU. Each point is [Unix seconds, UUID, name, load %, VRAM %, peak °C, watts]. |
+| `GET /admin/alerts` | Owner or admin. Returns rules and events, newest first. |
+| `POST /admin/alerts` | Owner or admin. Replace rules with e.g. `{"temperature":80,"vram":95,"errors":true,"denials":true}`. |
+| `POST /admin/alerts/ack` | Owner or admin. Send `{"through":12}` to acknowledge incidents through event 12. |
+
+A blocked submission returns HTTP 429 with `error.code` set to
+`daily_quota_exceeded` or `rate_limit_exceeded`. A policy storage failure
+returns HTTP 503 before scheduling.

@@ -1700,3 +1700,57 @@ input[type="range"] {
 #setup button.primary {
   padding: 12px;
 }
+
+#operations {
+  width: min(740px, 95%);
+}
+#operations p, #operations small {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 8px 0 14px;
+}
+#operations fieldset, #operations .panelbar {
+  padding: 14px 0;
+}
+#operations > .panelbar {
+  padding: 14px 22px;
+}
+#opsMessage:not(:empty), #alertBadge {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--neutral);
+  color: var(--ink);
+}
+#alertBadge {
+  color: var(--danger);
+  background: var(--warning);
+}
+.opsControls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+#gpuPlot svg {
+  width: 100%;
+  display: block;
+  margin: 10px 0;
+}
+#gpuPlot section, #alertList article {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+#gpuPlot footer {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+}
+#alertList article small {
+  display: block;
+  margin: 0;
+}
+#rulesForm button {
+  margin: 0 0 8px;
+}
