@@ -16,6 +16,21 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct StreamAccess(Accounts, Option<[u8; 32]>);
 impl StreamAccess {
+    pub async fn record(&self, who: &Identity, service: &str) {
+        if who.uid.is_empty() {
+            return;
+        }
+        let db = self.0.clone();
+        let uid = who.uid.clone();
+        let service = service.to_owned();
+        if !matches!(
+            tokio::task::spawn_blocking(move || db.record_admission(&uid, &service)).await,
+            Ok(Ok(()))
+        ) {
+            eprintln!("Could not record service usage");
+        }
+    }
+
     pub async fn valid(&self, uid: &str, service: &str) -> bool {
         let Some(key) = self.1 else {
             return uid.is_empty();
@@ -167,6 +182,20 @@ async fn change(
 }
 pub fn routes(accounts: Accounts) -> Router<crate::api::App> {
     Router::new()
+        .route(
+            "/admin/usage",
+            get(|State(db): State<Accounts>| async move {
+                tokio::task::spawn_blocking(move || db.usage())
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .map(Json)
+                    .ok_or(Problem(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "usage_unavailable",
+                    ))
+            }),
+        )
         .route(
             "/admin/grants",
             get(|State(db): State<Accounts>| async move {

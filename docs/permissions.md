@@ -86,3 +86,6 @@ API directly on a public interface. For remote workstations, use SSH local port
 forwarding (`ssh -L 8484:127.0.0.1:8484 host`) or an authenticated private
 tunnel (for example WireGuard or Tailscale) and keep separate administrator and
 inference credentials.
+
+For existing single-user installations see [persistent operation, updates
+and restoration](adr/0012-persistent-installations.md).

@@ -1,0 +1,18 @@
+[Unit]
+Description=ServeShiftAI private gateway
+ConditionPathExists=%h/.local/share/serveshiftai/state/registry.sqlite
+
+[Service]
+Type=exec
+WorkingDirectory=%h/.local/share/serveshiftai/state
+UnsetEnvironment=SERVESHIFTAI_ADMIN_TOKEN SERVESHIFTAI_API_TOKEN
+ExecStart=%h/.local/share/serveshiftai/current/serveshiftai --db registry.sqlite --profiles profiles.json --packages packages.json --workflows workflows.json --port 8484 --passkey-port 8484 --slots 3
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

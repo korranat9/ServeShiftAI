@@ -80,6 +80,7 @@ fn valid_detection(payload: &Value) -> bool {
 }
 
 pub async fn handle(
+    axum::Extension(access): axum::Extension<crate::manage::StreamAccess>,
     axum::Extension(who): axum::Extension<registry::accounts::Identity>,
     State(app): State<App>,
     axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
@@ -133,6 +134,7 @@ pub async fn handle(
                 }
         })
         .await?;
+    access.record(&who, &lease.service.id).await;
     if lease.service.backend == Backend::Mock {
         return Ok(mock(lease, alias, payload["stream"] == true));
     }

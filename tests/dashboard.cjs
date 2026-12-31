@@ -66,6 +66,9 @@ const { chromium } = require("playwright-core"),
     }
     await page.setViewportSize({ width: 1280, height: 840 });
 
+    await page.click("#usage");
+    await page.getByText("No requests from named accounts yet.").waitFor();
+    await page.click("#manageClose");
     await page.click("#accounts");
     await page.fill("#personName", "tester");
     await page.click("#createPerson button");
@@ -87,6 +90,36 @@ const { chromium } = require("playwright-core"),
     assert(await page.locator(".grantGrid input").first().isChecked());
     await page.click("#manageClose");
     await go("services");
+    await page.route("**/admin/packages", (route) =>
+      route.fulfill({
+        json: ["tiny", "huge"].map((id, i) => ({
+          service: {
+            id,
+            model: id,
+            name: id,
+            aliases: [],
+            protocol: "chat",
+            backend: "mock",
+            slots: 1,
+            resources: {
+              cpu_threads: 0,
+              ram_mib: 0,
+              gpu_count: i * 100,
+              vram_mib: 1,
+            },
+          },
+          registered: false,
+          bytes: 0,
+        })),
+      }),
+    );
+    await page.click("#packages");
+    await page.getByText("Fits configured budget").waitFor();
+    await page.fill("#librarySearch", "huge");
+    assert(await page.getByText("Fits configured budget").isHidden());
+    assert(await page.locator("#manageRows button:visible").isDisabled());
+    await page.click("#manageClose");
+    await page.unroute("**/admin/packages");
     await page.click("#packages");
     await page.getByText(/No packages configured/).waitFor();
     await page.click("#manageClose");
@@ -463,7 +496,9 @@ const { chromium } = require("playwright-core"),
     });
     assert(response.ok());
     const { ticket } = await response.json();
-    await page.evaluate((value) => { location.hash = "setup=" + value; }, ticket);
+    await page.evaluate((value) => {
+      location.hash = "setup=" + value;
+    }, ticket);
     await page.waitForSelector("#setup");
     assert.equal(page.url(), base);
     assert(await page.isHidden("#setupBack"));

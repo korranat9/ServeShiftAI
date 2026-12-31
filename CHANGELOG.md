@@ -11,6 +11,10 @@
 
 ### Added
 
+- Run an initialized gateway under the user service manager with daily snapshots, restore checks and versioned release activation.
+- Search approved packages, check resource budgets and prepare pinned public model assets from the operator CLI.
+- Review daily and rolling 30-day service admissions by account in Settings.
+
 - Let a recovery owner open a private, time-limited setup form for an existing installation.
 
 - First-run setup creates a protected admin without environment tokens. Signed-in accounts can exercise granted services in Chat, Studio and the explorer without entering an API key.

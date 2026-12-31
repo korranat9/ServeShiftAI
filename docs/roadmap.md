@@ -47,3 +47,22 @@ See the [two-card exercise](basalt.md) and [worker ownership limits](adr/0004-id
 - [x] Support first-run account setup, private render history and signed-in dashboard inference.
 - [ ] Complete a 24-hour simulated gateway soak and review memory samples.
 - [x] Exercise E5, RT-DETR and MakHamTTS concurrently with independent restricted sessions. See the [two-minute run](benchmarks.md#concurrent-account-sessions).
+
+## Phase 6 · Persistent operation
+
+- [x] Run an initialized gateway under the user service manager without legacy credentials. See [deployment and recovery](adr/0012-persistent-installations.md).
+- [x] Snapshot live SQLite state and configuration, verify integrity and restore into a fresh directory. See `Gateway.test_live_snapshot_and_restore`.
+- [ ] Verify direct private HTTPS access with an explicit origin policy and passkey support.
+
+## Phase 7 · Model library
+
+- [x] Search approved service packages and compare requirements with configured CPU, RAM, slot and eligible GPU budgets.
+- [x] Inspect public Hugging Face revisions and license metadata, pin weight checksums and resume downloads from the operator CLI.
+- [ ] Report download progress in the dashboard, resume verified transfers and check imported workflow dependencies.
+
+## Phase 8 · Usage and operations
+
+- [x] Report named-account service admissions today and over 30 UTC days.
+- [ ] Persist bounded GPU telemetry history beyond the current browser session.
+- [ ] Enforce configurable quotas and rate limits before starting workloads.
+- [ ] Deliver opt-in operational alerts.

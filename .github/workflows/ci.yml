@@ -30,5 +30,7 @@ jobs:
         run: cargo build --locked
       - name: Run gateway contract tests
         run: python3 tests/gateway.py
+      - name: Check model library tools
+        run: python3 tests/test_library.py
       - name: Audit dependencies and licenses
         run: python3 scripts/audit_deps.py

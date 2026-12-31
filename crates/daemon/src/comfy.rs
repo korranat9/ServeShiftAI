@@ -87,6 +87,7 @@ async fn workflow(
         "builtin_wan": !app.workflows.contains_key(&service)})))
 }
 async fn prompt(
+    axum::Extension(access): axum::Extension<crate::manage::StreamAccess>,
     axum::Extension(who): axum::Extension<registry::accounts::Identity>,
     State(app): State<App>,
     Path(service): Path<String>,
@@ -103,6 +104,7 @@ async fn prompt(
         .scheduler
         .acquire_for(|s| s.id == service && s.protocol == Protocol::Comfy)
         .await?;
+    access.record(&who, &lease.service.id).await;
     let service = who.partition(&service);
     // Once admitted, the task owns the lease independently of the requesting socket.
     let (tx, rx) = tokio::sync::oneshot::channel();

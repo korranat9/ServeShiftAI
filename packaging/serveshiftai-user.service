@@ -8,7 +8,6 @@
 
 [Unit]
 Description=ServeShiftAI Local AI Gateway (user)
-After=default.target
 
 [Service]
 Type=simple

@@ -46,6 +46,10 @@ CREATE TABLE IF NOT EXISTS identities(
 INSERT OR IGNORE INTO identities(name) SELECT name FROM people;
 CREATE TRIGGER IF NOT EXISTS identity_created AFTER INSERT ON people
 BEGIN INSERT INTO identities(name,grants) VALUES(new.name,'[]'); END;
+CREATE TABLE IF NOT EXISTS daily_usage(
+ uid TEXT NOT NULL REFERENCES identities(uid) ON DELETE CASCADE,
+ service TEXT NOT NULL, day TEXT NOT NULL, requests INTEGER NOT NULL,
+ PRIMARY KEY(uid,service,day));
 CREATE TABLE IF NOT EXISTS sessions(
  digest BLOB PRIMARY KEY, uid TEXT NOT NULL REFERENCES identities(uid) ON DELETE CASCADE, expires INTEGER NOT NULL);
 CREATE TRIGGER IF NOT EXISTS invalidate_session AFTER UPDATE ON people
@@ -53,6 +57,33 @@ BEGIN DELETE FROM sessions WHERE uid=(SELECT uid FROM identities WHERE name=new.
 DELETE FROM sessions WHERE expires<=unixepoch();")?;
         Ok(Self(Arc::new(Mutex::new(db))))
     }
+    pub fn record_admission(&self, uid: &str, service: &str) -> Result<()> {
+        self.0.lock().unwrap().execute(
+            "INSERT INTO daily_usage VALUES(?,?,date('now'),1)
+             ON CONFLICT(uid,service,day) DO UPDATE SET requests=requests+1",
+            params![uid, service],
+        )?;
+        Ok(())
+    }
+
+    pub fn usage(&self) -> Result<Value> {
+        let conn = self.0.lock().unwrap();
+        let mut query = conn.prepare(
+            "SELECT name,service,sum(CASE WHEN day=date('now') THEN requests ELSE 0 END),sum(requests)
+             FROM daily_usage JOIN identities USING(uid)
+             WHERE day BETWEEN date('now','-29 days') AND date('now')
+             GROUP BY name,service ORDER BY 4 DESC,name,service")?;
+        let rows = query
+            .query_map([], |row| {
+                Ok(json!({
+                    "name":row.get::<_,String>(0)?, "service":row.get::<_,String>(1)?,
+                    "today":row.get::<_,i64>(2)?, "month":row.get::<_,i64>(3)?
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Value::Array(rows))
+    }
+
     fn validate_name(name: &str) -> Result<()> {
         ensure!(
             (1..=48).contains(&name.len())

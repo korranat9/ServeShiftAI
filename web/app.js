@@ -213,7 +213,7 @@ function render(s) {
   $("personalPref").hidden = !s.session;
   if (s.session) $("upgradePref").hidden = true;
   $("personalTitle").textContent = s.username || "My account";
-  $("grantPref").hidden = !canEdit;
+  $("grantPref").hidden = $("usagePref").hidden = !canEdit;
   $("accessPref").hidden = s.role !== "owner";
   $("resourcePref").hidden = !canEdit;
   for (const id of ["packages", "resources", "add", "newWorker", "importBtn"])
@@ -1643,6 +1643,22 @@ $("chatForm").onsubmit = async (event) => {
   }
 };
 
+function packageLimits(service, state) {
+  const budget = state.catalog.budget;
+  const r = service.resources;
+  const reasons = [];
+  if (service.slots > state.capacity) reasons.push("slots");
+  if (r.cpu_threads > budget.cpu_threads) reasons.push("CPU");
+  if (r.ram_mib > budget.ram_mib) reasons.push("RAM");
+  const eligible = Object.entries(budget.gpus).filter(
+    ([id, mb]) =>
+      (!r.gpu_ids?.length || r.gpu_ids.includes(id)) && mb >= r.vram_mib,
+  );
+  if (eligible.length < r.gpu_count)
+    reasons.push("GPU count, affinity or VRAM");
+  return reasons;
+}
+
 // Owner-managed credentials and operator-approved packages.
 {
   const dialog = $("management"),
@@ -1674,6 +1690,14 @@ $("chatForm").onsubmit = async (event) => {
       $("manageStatus").textContent = "Copy the selected key manually.";
     }
   };
+  $("librarySearch").oninput = () => {
+    const query = $("librarySearch").value.trim().toLowerCase();
+    const items = $("manageRows").querySelectorAll("[data-search]");
+    for (const item of items)
+      item.hidden = !item.dataset.search.includes(query);
+    $("libraryEmpty").hidden =
+      !items.length || Array.from(items).some((item) => !item.hidden);
+  };
   async function loadManagement(path, body) {
     if (busy) return;
     busy = true;
@@ -1698,7 +1722,27 @@ $("chatForm").onsubmit = async (event) => {
       if (!dialog.open || view !== mode) return;
       const rows = $("manageRows");
       rows.replaceChildren();
-      if (view === "packages") {
+      if (view === "usage") {
+        if (!data.length)
+          rows.append(node("p", "No requests from named accounts yet."));
+        for (const item of data) {
+          const row = node("section", "");
+          const bar = node("progress", "");
+          bar.max = data[0].month;
+          bar.value = item.month;
+          bar.setAttribute("aria-label", item.name + " · " + item.service);
+          row.append(
+            pair(item.name, item.service),
+            pair(
+              item.month.toLocaleString() + " in 30 days",
+              item.today.toLocaleString() + " today",
+            ),
+            bar,
+          );
+          rows.append(row);
+        }
+      } else if (view === "packages") {
+        $("librarySearch").hidden = !data.length;
         if (!data.length)
           rows.append(
             node(
@@ -1709,7 +1753,17 @@ $("chatForm").onsubmit = async (event) => {
         for (const { service: s, bytes, registered } of data) {
           const row = node("section", "");
           const r = s.resources;
+          const limits = packageLimits(s, snapshot);
+          row.dataset.search = [s.id, s.model, s.protocol, s.name, ...s.aliases]
+            .join(" ")
+            .toLowerCase();
           row.append(
+            node(
+              "strong",
+              limits.length
+                ? "Exceeds budget · " + limits.join(", ")
+                : "Fits configured budget",
+            ),
             pair(
               s.name,
               [
@@ -1735,12 +1789,13 @@ $("chatForm").onsubmit = async (event) => {
             button(
               registered ? "Registered" : "Install",
               () => loadManagement("packages/" + encodeURIComponent(s.id)),
-              registered,
+              registered || limits.length > 0,
             ),
           );
           rows.append(row);
         }
         if (path) void refresh();
+        $("librarySearch").oninput();
       } else if (view === "grants") {
         for (const u of data.users.filter(
           (u) => !["admin", "owner"].includes(u.role),
@@ -1931,9 +1986,11 @@ $("chatForm").onsubmit = async (event) => {
       role: $("personRole").value,
     });
   };
-  for (const tab of ["packages", "accounts", "grants"])
+  for (const tab of ["packages", "accounts", "grants", "usage"])
     $(tab).onclick = () => {
       mode = tab;
+      $("librarySearch").hidden = $("libraryEmpty").hidden = true;
+      $("librarySearch").value = "";
       const users = mode === "accounts";
       $("createPerson").hidden = !users;
       $("manageTitle").textContent = users
@@ -1942,6 +1999,11 @@ $("chatForm").onsubmit = async (event) => {
       $("manageHint").textContent = users
         ? "Create an account, set its password and assign services in Settings. Clients can run models. Viewers monitor only. Operators also control services. Admins manage configuration and grants."
         : "Approved packages only. Files are verified before registration. Existing files are never replaced.";
+      if (mode === "usage") {
+        $("manageTitle").textContent = "Service usage";
+        $("manageHint").textContent =
+          "Admitted requests by account and service, including today (UTC). Upstream failures count. Bars compare 30-day totals to the busiest account and service pair.";
+      }
       if (mode === "grants") {
         $("manageTitle").textContent = "Service access";
         $("manageHint").textContent =
@@ -2198,7 +2260,8 @@ $("chatForm").onsubmit = async (event) => {
       });
       if (!res.ok) {
         if (invitation && res.status === 403) {
-          error.textContent = "Setup access expired. Reopen the dashboard from your launcher.";
+          error.textContent =
+            "Setup access expired. Reopen the dashboard from your launcher.";
           return;
         }
         error.textContent =

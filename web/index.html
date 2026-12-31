@@ -257,6 +257,13 @@
               </div>
               <button id="grants">Service access</button>
             </div>
+            <div class="preference" id="usagePref" hidden>
+              <div>
+                <h2>Service usage</h2>
+                <p>Compare requests by account and service over 30 days.</p>
+              </div>
+              <button id="usage">View usage</button>
+            </div>
             <div class="preference" id="accessPref">
               <div>
                 <h2>Users &amp; keys</h2>
@@ -1026,6 +1033,9 @@
           <button id="copyIssued">Copy key</button>
           <button id="hideIssued">Done</button>
         </section>
+        <input type="search" id="librarySearch" aria-label="Search packages"
+          placeholder="Search by model, service or protocol" hidden />
+        <p id="libraryEmpty" hidden>No matching packages.</p>
         <div id="manageRows"></div>
       </div>
     </dialog>

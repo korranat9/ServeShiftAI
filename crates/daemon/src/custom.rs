@@ -119,6 +119,8 @@ fn upstream_auth(
 }
 
 pub async fn handle(
+    axum::Extension(access): axum::Extension<crate::manage::StreamAccess>,
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
     State(app): State<App>,
     OriginalUri(uri): OriginalUri,
     method: Method,
@@ -145,6 +147,7 @@ pub async fn handle(
     }
     let lease = app.scheduler.route(id, path, method.as_str()).await?;
     let credential = upstream_auth(&lease.service, &method, path, &headers)?;
+    access.record(&who, &lease.service.id).await;
     if lease.service.backend == Backend::Mock {
         let op = operation(&lease.service, &method, path)?;
         let code = StatusCode::from_u16(op.status)

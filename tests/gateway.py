@@ -97,6 +97,32 @@ class Gateway(unittest.TestCase):
         self.assertEqual(claim()[0], 409)
         self.assertEqual(self.call("/auth/login", "", "POST", dict(setup, action="login"))[0], 200)
 
+    def test_live_snapshot_and_restore(self):
+        self.stop()
+        self.start(["--db", "registry.sqlite"])
+        body = dict(name="owner", password=secrets.token_hex(18))
+        session = self.call("/admin/setup", ADMIN, "POST", body)[1]["session"]
+        for name, data in [("packages.json", "[]"), ("workflows.json", "{}")]:
+            (self.folder / name).write_text(data)
+        def run(*args):
+            return subprocess.run([sys.executable, str(ROOT / "scripts/snapshot.py"), *args],
+                                  cwd=self.folder, capture_output=True, text=True)
+        saved = run("backup", ".", "snapshots")
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        snapshot = Path(saved.stdout.strip())
+        restored = run("restore", snapshot, "restored")
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertNotEqual(run("restore", snapshot, "restored").returncode, 0)
+        (self.folder / snapshot / "profiles.json").write_text("{}")
+        self.assertNotEqual(run("restore", snapshot, "tampered").returncode, 0)
+        self.assertFalse((self.folder / "tampered").exists())
+        self.assertEqual(self.call("/admin/status", session)[0], 200)
+        self.stop()
+        self.start(["--db", "restored/registry.sqlite"])
+        self.assertEqual(self.call("/admin/status", session)[0], 401)
+        self.assertEqual(self.call("/auth/login", "", "POST", dict(action="login", **body))[0], 200)
+        self.assertEqual(self.status()["catalog"]["services"][0]["id"], "demo")
+
     def test_setup_invitation(self):
         path = "/admin/setup/invite"
         def invite():
@@ -172,6 +198,9 @@ class Gateway(unittest.TestCase):
             return self.call("/v1/chat/completions", "", "POST", self.request,
                              {"Authorization": "Session " + session})[0]
         self.assertEqual(preview(), 200)
+        self.assertEqual(self.call("/admin/usage", session)[0], 403)
+        self.assertEqual(self.call("/admin/usage", ADMIN)[1],
+                         [dict(name="alice", service="demo", today=2, month=2)])
         self.allow("alice", [])
         self.assertEqual(preview(), 404)
         self.assertEqual(self.call("/v1/chat/completions", user, "POST", self.request)[0], 404)

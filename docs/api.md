@@ -250,3 +250,17 @@ Treat this link as an owner credential. Keep it out of logs, shared browser
 profiles and messages. Only the latest invitation works. Restarting the
 gateway or creating the first owner invalidates it. Anonymous visitors
 continue to see the sign-in screen on an existing installation.
+
+### Usage reporting
+
+Owners and administrators can read `GET /admin/usage` from **Settings →
+View usage**. Each row contains `name`, `service`, `today` and `month`
+(the last 30 UTC calendar days including today). Rows are ordered by volume.
+Requests from personal keys and dashboard sessions count once after acquiring
+a service lease. Streaming fragments, history reads, denied requests and
+legacy keys do not count. Upstream failures after admission still count.
+
+Daily totals are stored by immutable account ID and service ID. Deleting an
+account removes its totals. Reusing a service ID combines its history.
+Counters start on upgrade and contain no prompts or outputs. Recording is
+best effort during database errors. These figures are unsuitable for billing.

@@ -1,0 +1,9 @@
+[Unit]
+Description=Snapshot the ServeShiftAI registry and configuration
+
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=yes
+Nice=15
+ExecStart=/usr/bin/python3 %h/.local/share/serveshiftai/snapshot.py backup %h/.local/share/serveshiftai/state %h/.local/share/serveshiftai/backups
