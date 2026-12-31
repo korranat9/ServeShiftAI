@@ -69,6 +69,13 @@ impl Inner {
                 free.reserve(e)
             }
         }
+        if self.entries.iter().any(|(id, e)| {
+            e.reserved()
+                && !excluded.contains(id)
+                && e.spec.idle.as_ref().is_some_and(|p| p.whole_host)
+        }) {
+            free.slots = 0;
+        }
         if free.budget.live {
             let sample = self.host.as_ref().filter(|h| h.fresh());
             let mut cpu = sample.map_or(0, |h| {
@@ -122,7 +129,11 @@ impl Inner {
             free.budget.cpu_threads = free.budget.cpu_threads.min(cpu);
             free.budget.ram_mib = free.budget.ram_mib.min(ram);
             for (id, mb) in &mut free.budget.gpus {
-                *mb = (*mb).min(observed[id]);
+                *mb = if self.released.contains_key(id) {
+                    0
+                } else {
+                    (*mb).min(observed[id])
+                };
             }
         }
         free
@@ -134,7 +145,30 @@ impl Inner {
         if self.catalog.budget.live && !self.host.as_ref().is_some_and(|h| h.fresh()) {
             return Err("telemetry");
         }
-        self.available(&BTreeSet::new()).fit(s)
+        let mut free = self.available(&BTreeSet::new());
+        if let Some(policy) = &s.idle {
+            if policy.whole_host && self.reserved() > 0 {
+                return Err("host_in_use");
+            }
+            if free.budget.live {
+                let host = self.host.as_ref().ok_or("telemetry")?;
+                if policy.whole_host
+                    && (host.cpu_percent > 25.0
+                        || host
+                            .gpus
+                            .as_ref()
+                            .is_none_or(|g| g.iter().any(|d| !d.quiet())))
+                {
+                    return Err("host_in_use");
+                }
+                if let Some(devices) = &host.gpus {
+                    for g in devices.iter().filter(|g| !g.quiet()) {
+                        free.budget.gpus.remove(&g.id);
+                    }
+                }
+            }
+        }
+        free.fit(s)
     }
     /// Project which reservations would need to end. An active candidate
     /// drains naturally. A projection alone never frees actual capacity.
@@ -145,10 +179,17 @@ impl Inner {
         let mut list: Vec<_> = self
             .entries
             .iter()
-            .filter(|(_, e)| e.reserved() && !e.pinned && e.error != Some("stop_failed"))
+            .filter(|(_, e)| {
+                e.reserved()
+                    && !e.pinned
+                    && e.error != Some("stop_failed")
+                    && (e.state == State::Draining
+                        || e.spec.idle.as_ref().is_none_or(|p| p.preemptible))
+            })
             .map(|(id, e)| {
                 (
                     e.state != State::Draining,
+                    e.spec.idle.is_none(),
                     e.active() > 0 || e.state == State::Starting,
                     e.idle_since,
                     id,
@@ -158,7 +199,7 @@ impl Inner {
         list.sort();
         let mut skip = BTreeSet::new();
         let mut added = vec![];
-        for (_, _, _, id) in list {
+        for (_, _, _, _, id) in list {
             skip.insert(id.clone());
             added.push(id);
             if self.available(&skip).fit(s).is_ok() {

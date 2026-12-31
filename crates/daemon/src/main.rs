@@ -2,6 +2,7 @@ mod api;
 mod chat;
 mod cli;
 mod custom;
+mod schema;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;

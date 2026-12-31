@@ -98,6 +98,7 @@ pub fn routes(
 ) -> Router {
     let inference = Router::new()
         .route("/v1/models", get(models))
+        .route("/openapi.json", get(crate::schema::published))
         .route(
             "/services/{id}/{*rest}",
             axum::routing::any(crate::custom::handle),
@@ -108,6 +109,10 @@ pub fn routes(
         .route_layer(middleware::from_fn_with_state(user, authenticate));
     let control = Router::new()
         .route("/admin/status", get(status))
+        .route(
+            "/admin/services/{id}/openapi.json",
+            get(crate::schema::single),
+        )
         .route("/admin/catalog", axum::routing::put(save))
         .route("/admin/services/{id}/probe", post(crate::custom::probe))
         .route("/admin/services/{id}/{action}", post(control))
@@ -116,6 +121,7 @@ pub fn routes(
     Router::new().merge(inference).merge(control)
         .route("/health",get(||async{Json(json!({"ok":true}))}))
         .route("/",get(||async{Html(include_str!("../../../web/index.html"))}))
+        .route("/explorer.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/explorer.js"))}))
         .route("/app.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/app.js"))}))
         .route("/style.css",get(||async{([(header::CONTENT_TYPE,"text/css")],include_str!("../../../web/style.css"))}))
         .layer(middleware::map_response(|mut res:Response|async move{

@@ -13,6 +13,8 @@ pub struct Operation {
     pub path: String,
     pub status: u16,
     pub example: Value,
+    #[serde(default)]
+    pub input: crate::contract_input::Input,
 }
 
 fn segment(s: &str) -> bool {
@@ -51,6 +53,7 @@ pub fn validate(ops: &[Operation]) -> Result<()> {
     ensure!(ops.len() <= 64, "too many operations");
     let mut keys = BTreeSet::new();
     for op in ops {
+        op.input.validate()?;
         ensure!(
             VERBS.iter().any(|m| m.to_ascii_uppercase() == op.method),
             "unsupported method"
@@ -75,7 +78,7 @@ pub fn validate(ops: &[Operation]) -> Result<()> {
     Ok(())
 }
 
-fn deref<'a>(doc: &'a Value, mut schema: &'a Value) -> Result<&'a Value> {
+pub(super) fn deref<'a>(doc: &'a Value, mut schema: &'a Value) -> Result<&'a Value> {
     for _ in 0..12 {
         let Some(reference) = schema.get("$ref") else {
             return Ok(schema);
@@ -90,7 +93,12 @@ fn deref<'a>(doc: &'a Value, mut schema: &'a Value) -> Result<&'a Value> {
     anyhow::bail!("cyclic reference")
 }
 
-fn sample(doc: &Value, schema: &Value, depth: u8, remaining: &mut usize) -> Result<Value> {
+pub(super) fn sample(
+    doc: &Value,
+    schema: &Value,
+    depth: u8,
+    remaining: &mut usize,
+) -> Result<Value> {
     ensure!(depth < 10 && *remaining > 0, "schema complexity limit");
     *remaining -= 1;
     let schema = deref(doc, schema)?;
@@ -179,12 +187,21 @@ pub fn compile(input: &str) -> Result<Vec<Operation>> {
             } else {
                 sample(&doc, &media["schema"], 0, &mut remaining)?
             };
+            let input = crate::contract_input::compile_input(
+                &doc,
+                item,
+                operation,
+                swagger,
+                &mut remaining,
+            )?;
+            bytes += serde_json::to_vec(&input)?.len();
             bytes += serde_json::to_vec(&example)?.len();
             ensure!(
                 bytes <= 256 * 1024 && operations.len() < 64,
                 "too many operations or examples"
             );
             operations.push(Operation {
+                input,
                 path: path.clone(),
                 method: method.to_ascii_uppercase(),
                 status,

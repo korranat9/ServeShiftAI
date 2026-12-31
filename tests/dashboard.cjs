@@ -81,7 +81,7 @@ const { chromium } = require("playwright-core"),
     await action(0, "Start");
     await action(1, "Start");
     await page.waitForFunction(
-      () => document.querySelectorAll(".tag.ready").length === 2,
+      () => document.querySelectorAll("#rows .tag.ready").length === 2,
     );
     if (process.env.DOC_SCREENSHOTS === "1")
       await page.screenshot({
@@ -97,15 +97,97 @@ const { chromium } = require("playwright-core"),
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), [
       "serveshiftai.theme",
     ]);
+    await action(0, "API");
+    assert.equal(
+      await page.textContent("#endpoint"),
+      "http://127.0.0.1:" + process.env.TEST_PORT + "/v1/chat/completions",
+    );
+    await page.click("#execute");
+    await page
+      .locator("#apiError")
+      .getByText(/Authorize/)
+      .waitFor();
+    await page.fill("#gatewayKey", "bad-credential");
+    await page.click("#authorize");
+    await page.getByText(/Authorization failed/).waitFor();
+    await page.fill("#gatewayKey", process.env.TEST_API);
+    await page.click("#authorize");
+    await page.waitForSelector("#authorized");
+    if (process.env.DOC_SCREENSHOTS === "1")
+      await page
+        .locator("#apiExplorer")
+        .screenshot({ path: "docs/images/explorer.png" });
+    const downloadPromise = page.waitForEvent("download");
+    await page.click("#downloadSchema");
+    const file = await downloadPromise;
+    const doc = JSON.parse(
+      require("fs").readFileSync(await file.path(), "utf8"),
+    );
+    assert.equal(doc.openapi, "3.0.3");
+    assert(doc.paths["/v1/chat/completions"]);
+    assert.equal(
+      doc.servers[0].url,
+      "http://127.0.0.1:" + process.env.TEST_PORT,
+    );
+    assert(!JSON.stringify(doc).includes(process.env.TEST_API));
+    await page.click("#execute");
+    await page
+      .locator("#responseBody")
+      .getByText(/Synthetic response/)
+      .waitFor();
+    assert((await page.textContent("#responseStatus")).includes("HTTP 200"));
+    assert(
+      !(await page.textContent("#curlText")).includes(process.env.TEST_API),
+    );
+    await page.selectOption("#operation", "2");
+    await page.click("#execute");
+    await page
+      .locator("#responseBody")
+      .getByText(/demo-chat/)
+      .waitFor();
+    await page.click("#forget");
+    await page.waitForSelector("#gatewayKey");
+    await page.click("#exitApi");
+    await action(1, "API");
+    await page.fill("#gatewayKey", process.env.TEST_API);
+    await page.click("#authorize");
+    await page.waitForSelector("#authorized");
+    await page.click("#execute");
+    await page
+      .locator("#responseBody")
+      .getByText(/bicycle/)
+      .waitFor();
+    await page.selectOption("#operation", "1");
+    await page.fill("#parameters input[data-kind=path]", "job-3");
+    assert(
+      (await page.textContent("#endpoint")).endsWith(
+        "/services/vision/jobs/job-3",
+      ),
+    );
+    await page.click("#execute");
+    await page.locator("#responseBody").getByText(/ready/).waitFor();
+    await page.click("#exitApi");
+    await action(0, "Chat");
+    await page.fill("#clientKey", process.env.TEST_API);
+    await page.fill("#prompt", "Test this model.");
+    await page.click("#sendChat");
+    await page.getByText("Synthetic response from the local mock.").waitFor();
+    await page.click("#closeChat");
+    await page.waitForFunction(
+      () => document.getElementById("clientKey").value === "",
+    );
     await action(1, "Test");
     await page.getByText(/Mock ready/).waitFor();
     await action(1, "Stop");
-    await page.getByText("disabled", { exact: true }).waitFor();
+    await page
+      .locator("#rows")
+      .getByText("disabled", { exact: true })
+      .waitFor();
     await action(1, "Auto");
-    await page.waitForSelector(".tag.cold");
+    await page.waitForSelector("#rows .tag.cold");
     await action(0, "Drain");
     await page.waitForFunction(
-      () => document.querySelectorAll(".tag.cold").length === 2,
+      () => document.querySelectorAll("#rows .tag.cold").length === 2,
     );
     await page.setViewportSize({ width: 390, height: 820 });
     assert(
@@ -126,6 +208,23 @@ const { chromium } = require("playwright-core"),
     await page.click("#remove");
     await page.waitForFunction(
       () => document.querySelectorAll("#rows .item").length === 1,
+    );
+    await page.click("#newWorker");
+    await page.fill('[name="id"]', "grid");
+    await page.fill('[name="name"]', "Idle grid");
+    await page.fill("#idleDelay", "0.25");
+    await page.check("#preemptible");
+    assert(!(await page.isChecked('[name="enabled"]')));
+    await page.click("#save");
+    const workers = page.locator("#jobs");
+    await workers.getByText("Resume", { exact: true }).click();
+    await workers.getByText("Running", { exact: true }).waitFor();
+    await workers.getByText("Pause", { exact: true }).click();
+    await workers.getByText("Paused", { exact: true }).waitFor();
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
     );
     await page.click("#lock");
     await page.waitForSelector("#login");

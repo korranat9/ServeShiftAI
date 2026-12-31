@@ -1,0 +1,72 @@
+"""Write local launch permissions and a catalog for two NVIDIA cards.
+
+This script never downloads or launches anything. Inspect the generated files
+before starting the daemon. The optional idle workers are disabled by default.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+
+
+def devices():
+    rows = subprocess.check_output(
+        ["/usr/bin/nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader"], text=True
+    ).splitlines()
+    if len(rows) != 2 or len(set(rows)) != 2 or not all(x.startswith("GPU-") for x in rows):
+        raise RuntimeError("This example expects exactly two NVIDIA GPUs")
+    return rows
+
+
+def build(args):
+    ids = devices()
+    out = args.out.absolute()
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    home = out / "work"
+    home.mkdir(mode=0o700)
+    port = args.port
+    command = [
+        "serve", "--python", str(args.python.absolute()), "--model", str(args.pack.absolute()),
+        "--alias", "muse-1.5", "--host", "127.0.0.1", "--port", str(port),
+        "--gpu", "0,1", "--gpu-mode", "split", "--gpu-share", "1,1",
+        "--kv", "fp16", "--max-context", "131072", "--spec", "16",
+        "--vision", "dynamic", "--vram-reserve-mib", "1536",
+        "--health-loading", "503", "--reasoning-effort", "none",
+    ]
+    profiles = {"muse": dict(executable=str(args.engine.absolute()), args=command,
+                             work_dir=str(home), port=port)}
+    shared = dict(backend="process", readiness="/health", slots=1, concurrency=1,
+                  queue_ms=180000, startup_ms=150000, stop_ms=20000)
+    services = [
+        dict(**shared, id="muse", name="Muse Glimmer 1.5 · 30B", enabled=True,
+             port=port, priority=3, idle_ms=90000, aliases=["muse-1.5"], model="muse-1.5",
+             resources=dict(cpu_threads=6, ram_mib=16384, gpu_count=2, vram_mib=12288,
+                            gpu_ids=ids, exclusive=True))
+    ]
+    if args.worker:
+        for index, device in enumerate(ids):
+            key = f"grid-{index}"
+            profiles[key] = dict(executable=str(args.worker.absolute()), args=[],
+                                 work_dir=str(home), port=0)
+            services.append(dict(
+                **shared, id=key, name=f"Grid smoothing · GPU {index}", enabled=False,
+                model="", aliases=[], port=0, priority=0, idle_ms=0,
+                idle=dict(delay_ms=15000, preemptible=True, restart_ms=0, whole_host=False),
+                resources=dict(cpu_threads=1, ram_mib=512, gpu_count=1, vram_mib=1536,
+                               gpu_ids=[device], exclusive=True)))
+    catalog = dict(revision=0, services=services, budget=dict(
+        live=True, cpu_threads=8, ram_mib=24576, gpus={device: 13312 for device in ids}))
+    for name, data in [("profiles", profiles), ("catalog", catalog)]:
+        (out / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option in ["engine", "python", "pack", "out"]:
+        parser.add_argument("--" + option, type=Path, required=True)
+    parser.add_argument("--worker", type=Path, help="Optional compiled idle_cuda.cu example")
+    parser.add_argument("--port", type=int, default=18581)
+    os.umask(0o077)
+    build(parser.parse_args())

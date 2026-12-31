@@ -278,3 +278,125 @@ async fn live_mode_requires_fresh_data_and_valid_affinity() {
     assert_eq!(s.snapshot().reserved, 0);
     assert_eq!(s.snapshot().free.gpus["gpu-a"], 0);
 }
+
+fn worker(id: &str, device: &str, preemptible: bool) -> Service {
+    let mut job = gpu(id, &[device], 1, 512);
+    job.resources.exclusive = true;
+    job.aliases.clear();
+    job.model.clear();
+    job.idle = Some(registry::IdlePolicy {
+        delay_ms: 200,
+        preemptible,
+        whole_host: false,
+        restart_ms: 0,
+    });
+    job
+}
+
+async fn settle() {
+    for _ in 0..12 {
+        tick().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn worker_yields_then_resumes_without_touching_another_card() {
+    let mut llm = gpu("llm", &["gpu-a"], 1, 8192);
+    llm.idle_ms = 120;
+    let (s, _dir) = open(
+        vec![worker("a", "gpu-a", true), worker("b", "gpu-b", true), llm],
+        2,
+        6,
+    );
+    tick().await;
+    assert_eq!(s.snapshot().reserved, 0);
+    settle().await;
+    assert_eq!(s.snapshot().reserved, 2);
+    let lease = s.acquire("llm").await.unwrap();
+    let snap = s.snapshot();
+    assert_eq!(snap.services[0].state, State::Cold);
+    assert_eq!(snap.services[1].state, State::Ready);
+    assert_eq!(snap.services[2].devices, ["gpu-a"]);
+    settle().await;
+    assert_eq!(s.snapshot().services[0].starts, 1);
+    drop(lease);
+    for _ in 0..6 {
+        tick().await;
+    }
+    assert_eq!(s.snapshot().services[0].starts, 1);
+    settle().await;
+    let snap = s.snapshot();
+    assert_eq!(snap.services[0].starts, 2);
+    assert_eq!(snap.services[1].starts, 1);
+    assert_eq!(snap.services[2].state, State::Cold);
+    s.control("a", "stop").unwrap();
+    settle().await;
+    assert_eq!(s.snapshot().reserved, 1);
+    assert_eq!(s.control("a", "start"), Err(Failure::Invalid));
+    s.control("a", "auto").unwrap();
+    settle().await;
+    assert_eq!(s.snapshot().reserved, 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn protected_worker_prevents_partial_multi_gpu_eviction() {
+    let mut llm = gpu("llm", &[], 2, 2048);
+    llm.queue_ms = 600;
+    let (s, _dir) = open(
+        vec![worker("a", "gpu-a", true), worker("b", "gpu-b", false), llm],
+        2,
+        4,
+    );
+    settle().await;
+    assert!(matches!(s.acquire("llm").await, Err(Failure::Expired)));
+    assert_eq!(s.snapshot().reserved, 2);
+    assert_eq!(s.snapshot().services[0].starts, 1);
+    s.control("b", "stop").unwrap();
+    let _lease = s.acquire("llm").await.unwrap();
+    assert_eq!(s.snapshot().services[2].devices.len(), 2);
+    assert_eq!(s.snapshot().reserved, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn whole_host_grace_resets_and_stays_off_until_enabled() {
+    let mut a = worker("a", "gpu-a", true);
+    a.idle.as_mut().unwrap().whole_host = true;
+    a.enabled = false;
+    let (s, _dir) = open(vec![a, gpu("other", &["gpu-b"], 1, 2048)], 2, 4);
+    settle().await;
+    assert_eq!(s.snapshot().reserved, 0);
+    s.control("a", "auto").unwrap();
+    tick().await;
+    let lease = s.acquire("other").await.unwrap();
+    settle().await;
+    assert_eq!(s.snapshot().services[0].starts, 0);
+    drop(lease);
+    tick().await;
+    s.drain("other").unwrap();
+    settle().await;
+    assert_eq!(s.snapshot().services[0].state, State::Ready);
+    let _lease = s.acquire("other").await.unwrap();
+    assert_eq!(s.snapshot().services[0].state, State::Cold);
+}
+
+#[tokio::test(start_paused = true)]
+async fn operator_start_yields_idle_and_stays_pinned() {
+    let (s, _dir) = open(
+        vec![
+            worker("grid", "gpu-a", true),
+            gpu("model", &["gpu-a"], 1, 4096),
+        ],
+        1,
+        4,
+    );
+    settle().await;
+    assert_eq!(s.snapshot().services[0].state, State::Ready);
+    s.control("model", "start").unwrap();
+    settle().await;
+    assert_eq!(s.snapshot().services[0].state, State::Cold);
+    assert_eq!(s.snapshot().services[1].state, State::Ready);
+    assert!(s.snapshot().services[1].pinned);
+    s.control("model", "stop").unwrap();
+    settle().await;
+    assert_eq!(s.snapshot().services[0].starts, 2);
+}

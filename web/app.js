@@ -83,7 +83,7 @@ function navigate() {
   const page = ["services", "queue"].includes(location.hash.slice(1))
     ? location.hash.slice(1)
     : "overview";
-  for (const section of ["overview", "services", "queue"])
+  for (const section of ["overview", "services", "queue", "activity"])
     $(section).hidden = page !== "overview" && page !== section;
   $("title").textContent = page[0].toUpperCase() + page.slice(1);
   document.querySelectorAll("nav a").forEach((a) => {
@@ -94,12 +94,59 @@ function navigate() {
 window.addEventListener("hashchange", navigate);
 
 let previous;
+const friendly = {
+  slots: "All service slots are in use",
+  cpu: "Waiting for CPU capacity",
+  ram: "Waiting for available RAM",
+  vram_or_affinity: "Waiting for eligible GPUs and free VRAM",
+  telemetry: "Waiting for hardware readings",
+  paused: "Paused",
+  request_queue: "Foreground work queued",
+  host_in_use: "Waiting for an idle host",
+  manual_resume: "Manual resume required",
+  restart_delay: "Waiting to retry",
+  starting: "Loading service",
+  draining: "Releasing resources",
+  concurrency: "All request slots are busy",
+  priority: "Earlier requests first",
+};
+const reason = (k) => friendly[k] || k?.replaceAll("_", " ") || "";
+const observations = new Map();
+function logActivity(s) {
+  for (const x of s.services) {
+    const spec = s.catalog.services.find((row) => row.id === x.id);
+    const summary = x.error || (!spec.enabled ? "Disabled" : x.state);
+    if (observations.get(x.id) !== summary) {
+      const row = node("div", "", "event");
+      row.append(
+        node("small", new Date().toLocaleTimeString()),
+        node("strong", spec.name),
+        node("span", reason(summary), "tag " + x.state),
+      );
+      $("history").prepend(row);
+      observations.set(x.id, summary);
+    }
+  }
+  for (const id of observations.keys())
+    if (!s.services.some((x) => x.id === id)) observations.delete(id);
+  while ($("history").children.length > 8) $("history").lastChild.remove();
+  $("activity").hidden =
+    location.hash === "#services" ||
+    location.hash === "#queue" ||
+    !$("history").children.length;
+}
+function deviceLabel(id) {
+  const i = snapshot.host?.gpus?.findIndex((g) => g.id === id);
+  return i >= 0 ? "GPU " + i : shortId(id);
+}
+
 function render(s) {
   const specs = s.catalog.services;
   const enabled = specs.filter((x) => x.enabled);
   $("connection").textContent = "Gateway online";
   $("updated").textContent = "Updated " + new Date().toLocaleTimeString();
   monitor(s);
+  logActivity(s);
   const key = JSON.stringify([s.catalog, s.services, s.capacity]);
   if (previous !== key) {
     previous = key;
@@ -120,102 +167,178 @@ function render(s) {
     $("limit").textContent =
       s.services.reduce((n, x) => n + x.starts, 0) + " starts across services";
     $("revision").textContent = "Revision " + s.catalog.revision;
-    const rows = specs.map((spec) => {
-      const state = s.services.find((x) => x.id === spec.id);
-      const row = node("div", "", "item");
-      const label = node("div", "");
-      label.append(
-        node(
-          "span",
-          spec.enabled ? state.state : "disabled",
-          "tag " + state.state,
-        ),
-        node("small", state.error || spec.backend),
-      );
-      const actions = node("div", "", "actions");
-      function control(action, title, disabled = false) {
-        return button(
-          title,
-          async (e) => {
-            const btn = e.currentTarget;
-            btn.disabled = true;
-            try {
-              message();
-              const result = await request(
-                "services/" + spec.id + "/" + action,
-                "POST",
-              );
-              if (result)
-                message(
-                  spec.name +
-                    " · " +
-                    (result.synthetic
-                      ? "Mock ready (synthetic)"
-                      : result.ready
-                        ? "Connected · readiness check passed"
-                        : "Connection failed · check port and readiness path"),
+    const idleRows = [];
+    const rows = specs
+      .map((spec) => {
+        const state = s.services.find((x) => x.id === spec.id);
+        const row = node("div", "", "item");
+        const label = node("div", "");
+        label.append(
+          node(
+            "span",
+            !spec.enabled
+              ? spec.idle
+                ? "Paused"
+                : "disabled"
+              : state.state === "cold" && state.pinned
+                ? "Queued"
+                : spec.idle && state.state === "cold"
+                  ? "Standby"
+                  : spec.idle && state.state === "ready"
+                    ? "Running"
+                    : state.state,
+            "tag " + state.state,
+          ),
+          node(
+            "small",
+            reason(state.error) ||
+              { mock: "Simulation", process: "Managed", http: "External" }[
+                spec.backend
+              ],
+          ),
+        );
+        const actions = node("div", "", "actions");
+        function control(action, title, disabled = false) {
+          return button(
+            title,
+            async (e) => {
+              const btn = e.currentTarget;
+              btn.disabled = true;
+              try {
+                message();
+                const result = await request(
+                  "services/" + spec.id + "/" + action,
+                  "POST",
                 );
-              await refresh();
-            } catch (e) {
-              message(e.message);
-            } finally {
-              btn.disabled = disabled;
-            }
-          },
-          disabled,
+                if (result)
+                  message(
+                    spec.name +
+                      " · " +
+                      (result.synthetic
+                        ? "Mock ready (synthetic)"
+                        : result.ready
+                          ? "Connected · readiness check passed"
+                          : "Connection failed · check port and readiness path"),
+                  );
+                await refresh();
+              } catch (e) {
+                message(e.message);
+              } finally {
+                btn.disabled = disabled;
+              }
+            },
+            disabled,
+          );
+        }
+        if (spec.idle) {
+          if (
+            !spec.enabled ||
+            (state.state === "error" && state.error !== "stop_failed")
+          )
+            actions.append(control("auto", "Resume"));
+          if (spec.enabled || state.error === "stop_failed")
+            actions.append(control("stop", "Pause"));
+        } else {
+          actions.append(button("API", () => exploreService(spec)));
+          if (spec.enabled && spec.aliases.length)
+            actions.append(button("Chat", () => openChat(spec.aliases[0])));
+          if (!state.pinned)
+            actions.append(
+              control("start", "Start", state.state === "draining"),
+            );
+          if (state.pinned || !spec.enabled)
+            actions.append(control("auto", "Auto"));
+          if (spec.enabled) actions.append(control("stop", "Stop"));
+          if (state.state === "ready")
+            actions.append(control("drain", "Drain", state.active !== 0));
+          actions.append(control("probe", "Test"));
+        }
+        actions.append(button("Edit", () => openForm(spec)));
+        const r = spec.resources;
+        const summary = [
+          r.cpu_threads && r.cpu_threads + " CPU",
+          r.ram_mib && r.ram_mib + " MiB RAM",
+          r.gpu_count && r.gpu_count + " × " + r.vram_mib + " MiB VRAM",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        const info = pair(
+          spec.name,
+          spec.idle
+            ? (spec.idle.preemptible ? "Interruptible" : "Protected") +
+                " · " +
+                (spec.idle.whole_host
+                  ? "Whole host"
+                  : r.gpu_ids.map(deviceLabel).join(", ") || "Any eligible GPU")
+            : spec.operations.length
+              ? "/services/" +
+                spec.id +
+                "/ · " +
+                spec.operations.length +
+                " routes"
+              : spec.aliases.join(", "),
         );
-      }
-      actions.append(
-        control(
-          "start",
-          state.pinned ? "Pinned" : "Start",
-          state.pinned || !!state.blocked_by || state.state === "draining",
-        ),
-        control("probe", "Test"),
-        control("stop", "Stop", !spec.enabled),
-        control("auto", "Auto", spec.enabled && !state.pinned),
-        control(
-          "drain",
-          "Drain",
-          state.active !== 0 || state.state !== "ready",
-        ),
-        button("Edit", () => openForm(spec)),
-      );
-      const r = spec.resources;
-      const summary = [
-        r.cpu_threads && r.cpu_threads + " CPU",
-        r.ram_mib && r.ram_mib + " MiB RAM",
-        r.gpu_count && r.gpu_count + " × " + r.vram_mib + " MiB VRAM",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      const info = pair(
-        spec.name,
-        spec.operations.length
-          ? "/services/" + spec.id + "/ · " + spec.operations.length + " routes"
-          : spec.aliases.join(", "),
-      );
-      if (summary) info.append(node("small", summary));
-      if (state.blocked_by)
-        info.append(
-          node("small", "Waiting for " + state.blocked_by.replaceAll("_", " ")),
+        if (!spec.idle)
+          info.append(
+            node(
+              "small",
+              spec.operations.length
+                ? spec.operations[0].method +
+                    " /services/" +
+                    spec.id +
+                    spec.operations[0].path
+                : "POST /v1/chat/completions",
+              "routeHint",
+            ),
+          );
+        if (summary) info.append(node("small", summary));
+        if (spec.enabled && state.blocked_by)
+          info.append(node("small", reason(state.blocked_by)));
+        if (state.devices.length)
+          info.append(
+            node(
+              "small",
+              "Assigned " + state.devices.map(deviceLabel).join(", "),
+            ),
+          );
+        if (spec.idle) {
+          const timing =
+            state.idle_wait_ms != null
+              ? "Starts in " + Math.ceil(state.idle_wait_ms / 1000) + " s"
+              : spec.idle.delay_ms / 1000 + " s grace";
+          row.append(
+            info,
+            label,
+            pair(timing, state.starts + " starts"),
+            actions,
+          );
+          idleRows.push(row);
+          return null;
+        }
+        row.append(
+          info,
+          label,
+          pair(state.active + " / " + spec.concurrency, "In flight"),
+          pair(
+            spec.slots + " slot" + (spec.slots === 1 ? "" : "s"),
+            "Priority " + spec.priority,
+          ),
+          actions,
         );
-      if (state.devices.length)
-        info.append(
-          node("small", "Assigned " + state.devices.map(shortId).join(", ")),
-        );
-      row.append(
-        info,
-        label,
-        pair(state.active + " / " + spec.concurrency, "In flight"),
-        pair(
-          spec.slots + " slot" + (spec.slots === 1 ? "" : "s"),
-          "Priority " + spec.priority,
-        ),
-        actions,
-      );
-      return row;
-    });
+        return row;
+      })
+      .filter(Boolean);
+    $("jobs").replaceChildren(
+      ...(idleRows.length
+        ? idleRows
+        : [
+            node(
+              "div",
+              "No idle workloads configured. Automatic starts are off.",
+              "empty",
+            ),
+          ]),
+    );
     $("rows").replaceChildren(
       ...(rows.length
         ? rows
@@ -237,7 +360,7 @@ function render(s) {
     row.append(
       pair(t.service, "Position " + (i + 1)),
       pair(t.wait_ms + " ms", "Wait time"),
-      pair(t.reason, "Waiting for"),
+      pair(reason(t.reason), "Queue status"),
     );
     return row;
   });
@@ -305,7 +428,17 @@ function controller() {
     port.value = snapshot.profiles[id] || 0;
     $("profile").value = id;
   }
-  port.disabled = kind === "mock";
+  const idle = $("interface").value === "idle";
+  port.disabled = kind === "mock" || idle;
+  port.parentElement.hidden = idle;
+  for (const key of [
+    "readiness",
+    "idle_ms",
+    "concurrency",
+    "priority",
+    "queue_ms",
+  ])
+    field(key).parentElement.hidden = idle;
   port.min = port.disabled ? 0 : 1024;
   if (port.disabled) port.value = 0;
   else if (kind === "http" && Number(port.value) === 0) port.value = 8080;
@@ -322,17 +455,16 @@ function openForm(service) {
   editing = service?.id;
   form.reset();
   $("manual").open = false;
-  $("profile").replaceChildren(
-    ...Object.entries(snapshot.profiles)
-      .filter(([id]) =>
-        editing ? id === editing : !draft.services.some((x) => x.id === id),
-      )
-      .map(([id, port]) => new Option(id + " · " + port, id)),
-  );
-  field("backend").querySelector('[value="process"]').disabled =
-    !$("profile").options.length;
+  $("idleDelay").value = service?.idle ? service.idle.delay_ms / 1000 : 60;
+  $("restartDelay").value = (service?.idle?.restart_ms || 0) / 1000;
+  $("wholeHost").checked = !!service?.idle?.whole_host;
+  $("preemptible").checked = !!service?.idle?.preemptible;
   $("specError").textContent = "";
-  $("interface").value = service?.operations.length ? "custom" : "chat";
+  $("interface").value = service?.idle
+    ? "idle"
+    : service?.operations.length
+      ? "custom"
+      : "chat";
   displayRoutes(service?.operations || []);
   const r = service?.resources || {};
   for (const [id, key, max] of [
@@ -382,12 +514,17 @@ function openForm(service) {
   $("editTitle").textContent = editing ? "Edit service" : "Add service";
   $("remove").hidden = !editing;
   $("editError").textContent = "";
-  controller();
-  apiFields();
+  interfaceChanged(false);
   editor.showModal();
   editor.querySelector(".formbody").scrollTop = 0;
 }
 $("add").onclick = () => openForm();
+$("newWorker").onclick = () => {
+  openForm();
+  $("interface").value = "idle";
+  interfaceChanged(true);
+  $("editTitle").textContent = "Add idle workload";
+};
 $("cancel").onclick = () => editor.close();
 async function commit(candidate) {
   $("save").disabled = $("remove").disabled = true;
@@ -431,6 +568,33 @@ form.onsubmit = (e) => {
       return;
     }
   }
+  if ($("interface").value === "idle") {
+    spec.idle = {
+      delay_ms: Math.round(1000 * Number($("idleDelay").value)),
+      restart_ms: Math.round(1000 * Number($("restartDelay").value)),
+      whole_host: $("wholeHost").checked,
+      preemptible: $("preemptible").checked,
+    };
+    if (spec.idle.restart_ms > 0 && spec.idle.restart_ms < 1000) {
+      $("editError").textContent =
+        "Use zero or at least one second for the retry delay.";
+      return;
+    }
+    spec.model = "";
+    spec.aliases = [];
+    spec.priority = 0;
+    spec.port = 0;
+    if (
+      spec.backend === "process" &&
+      (!draft.budget.live ||
+        !Number($("count").value) ||
+        !$("exclusive").checked)
+    ) {
+      $("editError").textContent =
+        "Workers require live admission and at least one exclusive GPU.";
+      return;
+    }
+  }
   const count = Number($("count").value);
   spec.resources = {
     cpu_threads: Number($("cpu").value),
@@ -469,7 +633,7 @@ function monitor({ host: h, free: f }) {
   const meters = $("meters");
   const gib = (mb) => (mb / 1024).toFixed(1) + " GiB";
   const amounts = Object.entries(f.gpus).map(
-    ([id, mb]) => shortId(id) + " " + gib(mb),
+    ([id, mb]) => deviceLabel(id) + " " + gib(mb),
   );
   $("free").textContent = [
     f.live ? "Available to schedule" : "Simulation remaining",
@@ -530,6 +694,19 @@ function monitor({ host: h, free: f }) {
         ].join(" · "),
       ),
     );
+    const owners = snapshot.services
+      .filter((x) => x.devices.includes(g.id))
+      .map((x) => snapshot.catalog.services.find((y) => y.id === x.id).name);
+    const status = owners.length
+      ? owners.join(", ")
+      : g.compute_mib > 256
+        ? "External compute"
+        : g.compute_mib == null
+          ? "Compute data unavailable"
+          : "No reservations";
+    card.append(
+      node("div", status, "assignment" + (owners.length ? " assigned" : "")),
+    );
     cards.push(card);
   }
   if (!h.gpus?.length) cards.push(pair("NVIDIA GPU", "Telemetry unavailable"));
@@ -559,15 +736,55 @@ function displayRoutes(items) {
       );
       const row = node("div", "");
       row.append(label, box);
+      if (r.input?.auth?.length)
+        row.append(
+          node(
+            "small",
+            "Upstream auth · " +
+              r.input.auth.map((a) => a.name || a.kind).join(" or "),
+          ),
+        );
       return row;
     }),
   );
+}
+function interfaceChanged(reset) {
+  const idle = $("interface").value === "idle";
+  if (reset) {
+    field("enabled").checked = !idle;
+    if (idle) {
+      $("exclusive").checked = true;
+      $("count").value = Math.min(1, Number($("count").max));
+      gpuFields();
+    }
+  }
+  $("idleSettings").hidden = $("idleSettings").disabled = !idle;
+  $("enableLabel").textContent = idle
+    ? "Enable automatic starts"
+    : "Enabled for inference";
+  $("profile").replaceChildren(
+    ...Object.entries(snapshot.profiles)
+      .filter(
+        ([id, port]) =>
+          (idle ? port === 0 : port !== 0) &&
+          (editing ? id === editing : !draft.services.some((x) => x.id === id)),
+      )
+      .map(([id, port]) => new Option(port ? id + " · " + port : id, id)),
+  );
+  const backend = field("backend");
+  backend.querySelector('[value="http"]').disabled = idle;
+  backend.querySelector('[value="process"]').disabled =
+    !$("profile").options.length;
+  if (backend.selectedOptions[0]?.disabled) backend.value = "mock";
+  controller();
+  apiFields();
 }
 function apiFields() {
   const custom = $("interface").value === "custom";
   $("custom").hidden = !custom;
   for (const k of ["aliases", "model"])
-    field(k).disabled = field(k).parentElement.hidden = custom;
+    field(k).disabled = field(k).parentElement.hidden =
+      $("interface").value !== "chat";
   $("prefix").textContent = "/services/" + (field("id").value || "{service}");
 }
 function gpuFields() {
@@ -576,7 +793,8 @@ function gpuFields() {
   if (enabled && !Number($("vram").value)) $("vram").value = 1024;
 }
 $("count").oninput = gpuFields;
-$("interface").onchange = field("id").oninput = apiFields;
+$("interface").onchange = () => interfaceChanged(true);
+field("id").oninput = apiFields;
 $("profile").onchange = () => {
   controller();
   apiFields();
@@ -713,5 +931,72 @@ $("budgetForm").onsubmit = async (e) => {
     await refresh();
   } catch (err) {
     $("budgetError").textContent = err.message;
+  }
+};
+
+// Keep the inference credential separate from the admin session.
+let chatModel, chatRequest;
+function openChat(model) {
+  chatModel = model;
+  $("chatTitle").textContent = "Chat · " + model;
+  $("answer").textContent = $("chatTime").textContent = "";
+  $("tryChat").showModal();
+}
+$("closeChat").onclick = () => {
+  resetChat();
+  $("tryChat").close();
+};
+$("tryChat").oncancel = resetChat;
+function resetChat() {
+  chatRequest?.abort();
+  $("chatForm").reset();
+  $("answer").textContent = "";
+}
+$("chatForm").onsubmit = async (event) => {
+  event.preventDefault();
+  const key = $("clientKey").value.trim();
+  if (key === token) {
+    $("answer").textContent = "Use the separate inference token.";
+    return;
+  }
+  const request = new AbortController();
+  chatRequest = request;
+  const start = performance.now();
+  $("sendChat").disabled = true;
+  $("answer").textContent = "Waiting for the model…";
+  const updateTime = () => {
+    $("chatTime").textContent =
+      ((performance.now() - start) / 1000).toFixed(1) + " s";
+  };
+  const clock = setInterval(updateTime, 200);
+  try {
+    const reply = await fetch("/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + key,
+        "Content-Type": "application/json",
+      },
+      signal: request.signal,
+      body: JSON.stringify({
+        model: chatModel,
+        max_tokens: 768,
+        messages: [{ role: "user", content: $("prompt").value }],
+      }),
+    });
+    if (!reply.ok)
+      throw Error(
+        reply.status === 401
+          ? "Check the inference token."
+          : "Chat failed (HTTP " + reply.status + "). Check service status.",
+      );
+    const data = await reply.json();
+    $("answer").textContent =
+      data.choices?.[0]?.message?.content || "The model returned no text.";
+  } catch (e) {
+    if (!request.signal.aborted) $("answer").textContent = e.message;
+  } finally {
+    clearInterval(clock);
+    updateTime();
+    $("sendChat").disabled = false;
   }
 };

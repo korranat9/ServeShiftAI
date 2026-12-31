@@ -13,6 +13,15 @@ pub struct Gpu {
     pub temperature: Option<i16>,
     pub watts: Option<f32>,
     pub fan: Option<u8>,
+    pub compute_mib: Option<u32>,
+    #[serde(skip)]
+    pub(crate) processes: Vec<(u32, u32)>,
+}
+impl Gpu {
+    pub fn quiet(&self) -> bool {
+        self.utilization.is_some_and(|load| load <= 10)
+            && self.compute_mib.is_some_and(|mb| mb <= 256)
+    }
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Host {
@@ -55,6 +64,8 @@ fn parse(text: &str) -> Option<Vec<Gpu>> {
             temperature: temp.parse().ok(),
             watts: watts.parse::<f32>().ok().filter(|v| v.is_finite()),
             fan: fan.parse().ok(),
+            compute_mib: None,
+            processes: vec![],
         });
     }
     Some(cards)
@@ -70,7 +81,47 @@ async fn gpus() -> Option<Vec<Gpu>> {
     if !res.status.success() {
         return None;
     }
-    parse(std::str::from_utf8(&res.stdout).ok()?)
+    let mut devices = parse(std::str::from_utf8(&res.stdout).ok()?)?;
+    if let Some(memory) = compute_memory().await {
+        for gpu in &mut devices {
+            gpu.processes = memory.get(&gpu.id).cloned().unwrap_or_default();
+            gpu.compute_mib = Some(
+                gpu.processes
+                    .iter()
+                    .fold(0u32, |total, (_, mb)| total.saturating_add(*mb)),
+            );
+        }
+    }
+    Some(devices)
+}
+
+type AllocationMap = std::collections::BTreeMap<String, Vec<(u32, u32)>>;
+async fn compute_memory() -> Option<AllocationMap> {
+    let mut cmd = tokio::process::Command::new("/usr/bin/nvidia-smi");
+    cmd.args([
+        "--query-compute-apps=gpu_uuid,pid,used_memory",
+        "--format=csv,noheader,nounits",
+    ])
+    .env_clear()
+    .kill_on_drop(true);
+    let res = tokio::time::timeout(Duration::from_secs(2), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    if !res.status.success() {
+        return None;
+    }
+    let mut totals = AllocationMap::new();
+    for line in std::str::from_utf8(&res.stdout).ok()?.lines() {
+        let (id, rest) = line.split_once(',')?;
+        let (pid, amount) = rest.split_once(',')?;
+        if !id.starts_with("GPU-") {
+            return None;
+        }
+        let entry = totals.entry(id.trim().to_string()).or_default();
+        entry.push((pid.trim().parse().ok()?, amount.trim().parse().ok()?));
+    }
+    Some(totals)
 }
 pub(crate) async fn run(scheduler: super::Scheduler) {
     let mut sys = System::new();

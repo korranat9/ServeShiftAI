@@ -17,8 +17,10 @@ pub enum Action {
     /// Start a service and retain it until stopped or returned to auto.
     Start { id: String },
     /// Disable new traffic and release after active requests finish.
+    #[command(visible_alias = "pause")]
     Stop { id: String },
     /// Enable on-demand startup and idle shutdown.
+    #[command(visible_alias = "resume")]
     Auto { id: String },
     /// Release an idle ready service without disabling it.
     Drain { id: String },

@@ -1,5 +1,6 @@
 //! Single-host scheduler. Only the coordinator mutates service state.
 //! Lifecycle tasks never hold the admission lock during network or process I/O.
+mod idle;
 mod lifecycle;
 mod placement;
 pub mod telemetry;
@@ -41,6 +42,7 @@ pub enum State {
 #[derive(Serialize)]
 pub struct Status {
     pub pinned: bool,
+    pub idle_wait_ms: Option<u64>,
     pub blocked_by: Option<&'static str>,
     pub devices: Vec<String>,
     pub id: String,
@@ -69,11 +71,13 @@ pub struct Snapshot {
 
 struct Entry {
     pinned: bool,
+    manual: Option<Instant>,
     devices: Vec<String>,
     spec: Service,
     state: State,
     active: u16,
     idle_since: Instant,
+    eligible: Option<(Instant, Vec<String>)>,
     ready_since: Option<std::time::Instant>,
     instance: Option<Instance>,
     starts: u64,
@@ -85,11 +89,13 @@ impl Entry {
     fn new(spec: Service) -> Self {
         Self {
             pinned: false,
+            manual: None,
             devices: vec![],
             spec,
             state: State::Cold,
             active: 0,
             idle_since: Instant::now(),
+            eligible: None,
             ready_since: None,
             instance: None,
             starts: 0,
@@ -126,10 +132,11 @@ impl Drop for Lease {
 
 enum Event {
     Started(String, Result<Instance, &'static str>),
-    Stopped(String, bool),
+    Stopped(String, Result<(), Instance>, bool),
     Released(String),
 }
 struct Inner {
+    released: BTreeMap<String, std::time::Instant>,
     host: Option<telemetry::Host>,
     catalog: Catalog,
     capacity: u16,
@@ -169,6 +176,7 @@ impl Scheduler {
         let (tx, rx) = mpsc::unbounded_channel();
         let inner = Arc::new(Mutex::new(Inner {
             host: None,
+            released: BTreeMap::new(),
             catalog,
             profiles,
             capacity,
@@ -215,11 +223,8 @@ impl Scheduler {
                 .values()
                 .map(|e| Status {
                     pinned: e.pinned,
-                    blocked_by: if e.reserved() {
-                        None
-                    } else {
-                        a.place(&e.spec).err()
-                    },
+                    idle_wait_ms: e.countdown(),
+                    blocked_by: if e.reserved() { None } else { a.blocked(e) },
                     devices: if e.reserved() {
                         e.devices.clone()
                     } else {
@@ -262,7 +267,7 @@ impl Scheduler {
         registry::validate(&next, &a.profiles, a.capacity, a.listen)
             .map_err(|_| Failure::Invalid)?;
         for (id, e) in &a.entries {
-            if (e.reserved() || a.queue.iter().any(|t| t.id == *id))
+            if (e.reserved() || e.manual.is_some() || a.queue.iter().any(|t| t.id == *id))
                 && !next.services.contains(&e.spec)
             {
                 return Err(Failure::Conflict);
@@ -321,10 +326,28 @@ impl Scheduler {
             return Err(Failure::Shutdown);
         }
         let e = a.entries.get(id).ok_or(Failure::Unknown)?;
+        if e.spec.idle.is_some() && action == "start" {
+            return Err(Failure::Invalid);
+        }
+        let mut manual = None;
         let placement = match action {
             "stop" | "auto" => None,
             "start" if e.state == State::Ready || e.state == State::Starting => None,
-            "start" if !e.reserved() => Some(a.place(&e.spec).map_err(|_| Failure::Conflict)?),
+            "start" if !e.reserved() => match a.place(&e.spec) {
+                Ok(devices) => Some(devices),
+                Err(_) => {
+                    let blockers = a.blockers(&e.spec);
+                    if blockers.is_empty()
+                        || blockers.iter().any(|id| a.entries[id].spec.idle.is_none())
+                        || !a.queue.is_empty()
+                        || a.entries.values().any(|x| x.manual.is_some())
+                    {
+                        return Err(Failure::Conflict);
+                    }
+                    manual = Some(Instant::now());
+                    None
+                }
+            },
             "start" => return Err(Failure::Conflict),
             _ => return Err(Failure::Unknown),
         };
@@ -344,11 +367,20 @@ impl Scheduler {
         }
         let entry = a.entries.get_mut(id).unwrap();
         entry.spec.enabled = enabled;
+        entry.eligible = None;
+        if action == "auto" && entry.spec.idle.is_some() && !entry.reserved() {
+            entry.state = State::Cold;
+            entry.error = None;
+        }
         entry.pinned = action == "start";
+        entry.manual = manual;
         if let Some(devices) = placement {
             a.start(id, devices);
         }
         if !enabled {
+            if a.entries[id].error == Some("stop_failed") {
+                a.stop(id, true);
+            }
             let mut kept = Vec::new();
             for t in a.queue.drain(..) {
                 if t.id == id {
@@ -365,18 +397,32 @@ impl Scheduler {
     pub fn drain(&self, id: &str) -> Result<(), Failure> {
         let mut a = self.inner.lock().expect("scheduler");
         let e = a.entries.get(id).ok_or(Failure::Unknown)?;
-        if e.active() > 0 || e.state != State::Ready || a.queue.iter().any(|t| t.id == id) {
+        if e.spec.idle.is_some()
+            || e.active() > 0
+            || e.state != State::Ready
+            || a.queue.iter().any(|t| t.id == id)
+        {
             return Err(Failure::Conflict);
         }
         a.entries.get_mut(id).unwrap().pinned = false;
-        a.stop(id);
+        a.stop(id, true);
         Ok(())
     }
     pub fn close(&self) {
         let mut a = self.inner.lock().expect("scheduler");
         a.closing = true;
         for e in a.entries.values_mut() {
+            e.manual = None;
             e.pinned = false;
+        }
+        let failed: Vec<_> = a
+            .entries
+            .iter()
+            .filter(|(_, e)| e.error == Some("stop_failed"))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in failed {
+            a.stop(&id, true);
         }
         for t in a.queue.drain(..) {
             let _ = t.reply.send(Err(Failure::Shutdown));
@@ -404,7 +450,7 @@ impl Inner {
             .map(|e| e.spec.slots)
             .sum()
     }
-    fn stop(&mut self, id: &str) {
+    fn stop(&mut self, id: &str, force: bool) {
         let e = self.entries.get_mut(id).expect("registered");
         let Some(child) = e.instance.take() else {
             return;
@@ -414,11 +460,13 @@ impl Inner {
         let tx = self.tx.clone();
         let id = id.to_string();
         tokio::spawn(async move {
-            let _ = tx.send(Event::Stopped(id, child.stop(ms).await));
+            let _ = tx.send(Event::Stopped(id, child.stop(ms, force).await, force));
         });
     }
     fn start(&mut self, id: &str, devices: Vec<String>) {
         let e = self.entries.get_mut(id).expect("registered");
+        e.manual = None;
+        e.eligible = None;
         e.devices = devices;
         e.ready_since = None;
         e.state = State::Starting;
@@ -430,10 +478,12 @@ impl Inner {
         let devices = e.devices.clone();
         let live = self.catalog.budget.live;
         let profile = self.profiles.get(id).cloned();
+        let guard = profile.as_ref().and_then(|_| self.store.child_guard().ok());
         let s = e.spec.clone();
         let client = self.client.clone();
         tokio::spawn(async move {
-            let result = lifecycle::launch(&s, profile, &client, rx, live.then_some(devices)).await;
+            let result =
+                lifecycle::launch(&s, profile, &client, rx, live.then_some(devices), guard).await;
             let _ = tx.send(Event::Started(s.id, result));
         });
     }
@@ -445,16 +495,32 @@ impl Inner {
                     e.active -= 1;
                     e.idle_since = Instant::now();
                 }
-                Event::Stopped(id, ok) => {
+                Event::Stopped(id, result, forced) => {
                     let e = self.entries.get_mut(&id).expect("draining");
-                    e.state = if ok { State::Cold } else { State::Error };
-                    e.error = (!ok).then_some("stop_failed");
+                    match result {
+                        Ok(()) => {
+                            e.record_release(&mut self.released);
+                            e.state = State::Cold;
+                            e.error = None;
+                        }
+                        Err(child) => {
+                            e.state = State::Error;
+                            e.error = Some("stop_failed");
+                            e.instance = Some(child);
+                            if !forced && (self.closing || !e.spec.enabled) {
+                                // A failed automatic yield can race an explicit stop.
+                                // Retry only a graceful attempt that still owns a child.
+                                self.stop(&id, true);
+                            }
+                        }
+                    }
                 }
                 Event::Started(id, result) => {
                     let e = self.entries.get_mut(&id).expect("starting");
                     e.cancel = None;
                     match result {
                         Err("cancelled") => {
+                            e.record_release(&mut self.released);
                             e.state = State::Cold;
                         }
                         Ok(child) => {
@@ -465,6 +531,7 @@ impl Inner {
                             e.idle_since = Instant::now();
                         }
                         Err(code) => {
+                            e.record_release(&mut self.released);
                             e.pinned = false;
                             e.state = State::Error;
                             e.error = Some(code);
@@ -488,11 +555,15 @@ impl Inner {
         let now = Instant::now();
         for e in self.entries.values_mut() {
             if e.instance.as_mut().is_some_and(Instance::exited) {
+                e.record_release(&mut self.released);
                 e.instance = None;
                 e.pinned = false;
                 e.error = Some("child_exited");
                 e.state = State::Error;
             }
+        }
+        if let Some(h) = &self.host {
+            self.released.retain(|_, at| *at >= h.created);
         }
         let mut pending = Vec::new();
         for t in self.queue.drain(..) {
@@ -547,6 +618,36 @@ impl Inner {
             }
             self.queue.push(t);
         }
+        if let Some((id, since)) = self
+            .entries
+            .iter()
+            .find_map(|(id, e)| e.manual.map(|t| (id.clone(), t)))
+        {
+            let entry = &self.entries[&id];
+            if now.duration_since(since) >= Duration::from_millis(entry.spec.queue_ms) {
+                let e = self.entries.get_mut(&id).unwrap();
+                e.manual = None;
+                e.pinned = false;
+                e.error = Some("queue_timeout");
+                e.state = State::Error;
+            } else if self.queue.is_empty() && !entry.reserved() {
+                if let Ok(devices) = self.place(&entry.spec) {
+                    self.start(&id, devices);
+                } else {
+                    pressure = self
+                        .blockers(&entry.spec)
+                        .into_iter()
+                        .filter(|key| self.entries[key].spec.idle.is_some())
+                        .collect();
+                }
+            }
+        }
+        pressure.extend(
+            self.entries
+                .iter()
+                .filter(|(_, e)| self.external_pressure(e))
+                .map(|(id, _)| id.clone()),
+        );
         // Once the last waiter disappears there is no reason to keep probing.
         // Retain the reservation through actual child cleanup. New arrivals
         // during cancellation join the next launch.
@@ -554,6 +655,20 @@ impl Inner {
         let mut evict = vec![];
 
         for (id, e) in &mut self.entries {
+            if e.spec.idle.is_some() {
+                if e.state == State::Ready
+                    && (self.closing || !e.spec.enabled || pressure.contains(id))
+                {
+                    evict.push(id.clone());
+                } else if e.state == State::Starting
+                    && (self.closing || !e.spec.enabled)
+                    && let Some(cancel) = e.cancel.take()
+                {
+                    let _ = cancel.send(());
+                    e.state = State::Draining;
+                }
+                continue;
+            }
             if !e.pinned && !demanded.contains(id) {
                 if let Some(cancel) = e.cancel.take() {
                     let _ = cancel.send(());
@@ -579,7 +694,10 @@ impl Inner {
             }
         }
         for id in evict {
-            self.stop(&id);
+            let entry = &self.entries[&id];
+            let force = self.closing || !entry.spec.enabled || entry.spec.idle.is_none();
+            self.stop(&id, force);
         }
+        self.start_idle(now);
     }
 }

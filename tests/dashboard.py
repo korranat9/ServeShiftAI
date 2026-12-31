@@ -3,7 +3,7 @@
 import os
 import subprocess
 
-from gateway import ADMIN, ROOT, Gateway
+from gateway import API, ADMIN, ROOT, Gateway
 
 
 if __name__ == "__main__":
@@ -12,7 +12,7 @@ if __name__ == "__main__":
         harness.setUp()
         subprocess.run(
             ["node", "tests/dashboard.cjs"], cwd=ROOT, check=True, timeout=60,
-            env=dict(os.environ, TEST_ADMIN=ADMIN, TEST_PORT=str(harness.port)),
+            env=dict(os.environ, TEST_ADMIN=ADMIN, TEST_API=API, TEST_PORT=str(harness.port)),
         )
     finally:
         harness.doCleanups()

@@ -69,11 +69,11 @@ class Gateway(unittest.TestCase):
             self.daemon.terminate()
             self.daemon.wait(timeout=6)
 
-    def call(self, path, token=API, method="GET", data=None):
+    def call(self, path, token=API, method="GET", data=None, extra=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:
             conn.request(method, path, None if data is None else json.dumps(data),
-                         {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+                         {"Authorization": "Bearer " + token, "Content-Type": "application/json", **(extra or {})})
             response = conn.getresponse()
             body = response.read()
             return response.status, json.loads(body) if body else None
@@ -139,6 +139,46 @@ class Gateway(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(value["objects"][0]["label"], "bicycle")
         self.assertEqual(self.status()["services"][0]["starts"], 1)
+
+    def test_openapi_contract_and_separate_upstream_auth(self):
+        path = "/v1/chat/completions"
+        self.assertEqual(self.call("/openapi.json", ADMIN)[0], 401)
+        spec = self.call("/openapi.json")[1]
+        self.assertEqual(spec["openapi"], "3.0.3")
+        self.assertIn(path, spec["paths"])
+        self.assertEqual(spec["components"]["securitySchemes"]["Gateway"]["scheme"], "bearer")
+        response = {"description": "OK"}
+        operation = {"summary": "Test fixture", "responses": {"200": response},
+                     "parameters": [{"in": "query", "name": "region", "schema": {"type": "string",
+                                     "default": "west"}}],
+                     "requestBody": {"content": {"application/json": {"example": self.request}}}}
+        schemes = {"user": {"type": "http", "scheme": "basic"},
+                   "token": {"type": "http", "scheme": "bearer"},
+                   "key": {"type": "apiKey", "in": "header", "name": "X-API-Key"}}
+        doc = {"openapi": "3.0.3", "paths": {path: {"post": operation}},
+               "components": {"securitySchemes": schemes}, "security": [{s: []} for s in schemes]}
+        status, ops = self.call("/admin/openapi", ADMIN, "POST", doc)
+        self.assertEqual(status, 200)
+        self.assertEqual(ops[0]["input"]["body"], self.request)
+        self.assertEqual(ops[0]["input"]["query"][0]["example"], "west")
+        self.spec.update(model="", aliases=[], operations=ops)
+        self.assertEqual(self.save(), 200)
+        route = "/services/demo" + path
+        schema = self.call("/admin/services/demo/openapi.json", ADMIN)[1]
+        self.assertIn(route, schema["paths"])
+        self.assertNotIn(ADMIN, str(schema))
+        self.assertEqual(len(schema["paths"][route]["post"]["security"]), 3)
+        self.assertEqual(self.call(route, API, "POST", self.request)[0], 401)
+        self.assertEqual(self.status()["reserved"], 0)
+        for header, value, field in [
+            ("X-ServeShift-Authorization", "Bearer test-upstream", "fixture_bearer"),
+            ("X-ServeShift-Authorization", "Basic YTpi", "fixture_basic"),
+            ("X-ServeShift-Key", "fixture-key", "fixture_key"),
+        ]:
+            status, result = self.call(route, API, "POST", self.request, {header: value})
+            self.assertEqual(status, 200)
+            self.assertTrue(result["test"][field])
+        self.assertNotIn("test-upstream", str(self.status()))
 
     def test_custom_forwarding_and_probe(self):
         self.spec.update(model="", aliases=[], operations=[
@@ -251,6 +291,42 @@ class Gateway(unittest.TestCase):
                 status, _ = self.call("/v1/chat/completions", API, "POST",
                                       dict(self.request, **invalid))
                 self.assertIn(status, (400, 404))
+        self.assertEqual(self.status()["services"][0]["starts"], 0)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux parent-death signal")
+    def test_abrupt_daemon_exit_releases_foreground_child(self):
+        self.assertEqual(self.save(), 200)
+        self.assertEqual(self.chat()[0], 200)
+        self.assertTrue(json.loads(self.cli("probe", "demo"))["ready"])
+        self.daemon.kill()
+        self.daemon.wait(timeout=5)
+
+        def released():
+            with socket.socket() as probe:
+                return probe.connect_ex(("127.0.0.1", self.upstream)) != 0
+
+        wait(released)
+        self.start()
+        self.assertEqual(self.chat()[0], 200)
+        self.assertEqual(self.status()["services"][0]["starts"], 1)
+
+    def test_idle_paused_across_restart(self):
+        catalog = self.status()["catalog"]
+        service = catalog["services"][0]
+        service.update(model="", aliases=[], enabled=False,
+                       idle={"delay_ms": 150, "preemptible": True})
+        self.assertEqual(self.call("/admin/catalog", ADMIN, "PUT", catalog)[0], 200)
+        self.assertEqual(self.chat()[0], 404)
+        self.cli("resume", "demo")
+        wait(lambda: self.status()["services"][0]["state"] == "ready")
+        self.stop()
+        self.start()
+        wait(lambda: self.status()["services"][0]["state"] == "ready")
+        self.cli("pause", "demo")
+        wait(lambda: self.status()["reserved"] == 0)
+        self.stop()
+        self.start()
+        time.sleep(.4)
         self.assertEqual(self.status()["services"][0]["starts"], 0)
 
     def test_readiness_timeout_releases_reservation(self):

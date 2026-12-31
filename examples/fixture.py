@@ -43,7 +43,10 @@ class Fixture(BaseHTTPRequestHandler):
                               "tool_calls": [{"id": "call_1", "type": "function",
                                               "function": {"name": "ping", "arguments": "{}"}}]},
                   "finish_reason": "tool_calls"}],
-                  "test": {"seen": body, "auth": "Authorization" in self.headers,
+                  "test": {"seen": body,
+                           "fixture_bearer": self.headers.get("Authorization") == "Bearer test-upstream",
+                           "fixture_basic": self.headers.get("Authorization") == "Basic YTpi",
+                           "fixture_key": self.headers.get("X-API-Key") == "fixture-key", "auth": "Authorization" in self.headers,
                            "secret": "SERVESHIFTAI_ADMIN_TOKEN" in os.environ,
                            "pid": os.getpid()}}
         self.send_response(200)

@@ -7,6 +7,7 @@
     <title>ServeShiftAI · Local console</title>
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/app.js"></script>
+    <script defer src="/explorer.js"></script>
   </head>
   <body>
     <header>
@@ -78,7 +79,7 @@
               <div id="slots" aria-hidden="true"></div>
             </section>
             <section class="card">
-              Ready services
+              Ready workloads
               <div class="number" id="ready"></div>
               <small id="models"></small>
             </section>
@@ -102,18 +103,31 @@
             <footer id="free"></footer>
           </section>
         </div>
-        <section class="panel" id="services">
-          <div class="panelbar">
-            <h2>Service registry</h2>
-            <span id="revision"></span>
-          </div>
-          <div id="rows"></div>
-          <footer>
-            Start keeps a service ready. Auto wakes it on demand. Stop blocks
-            new requests and waits for active ones. External servers keep
-            running.
-          </footer>
-        </section>
+        <div id="services">
+          <section class="panel">
+            <div class="panelbar">
+              <h2>AI services</h2>
+              <span id="revision"></span>
+            </div>
+            <div id="rows"></div>
+            <footer>
+              Start keeps a service ready. Auto wakes it on demand. Stop blocks
+              new requests and waits for active ones. External servers keep
+              running.
+            </footer>
+          </section>
+          <section class="panel" id="workers">
+            <div class="panelbar">
+              <h2>Idle workloads</h2>
+              <button id="newWorker">＋ Add worker</button>
+            </div>
+            <div id="jobs"></div>
+            <footer>
+              Resuming enables automatic starts after the idle delay. Only
+              interruptible workers yield to incoming requests.
+            </footer>
+          </section>
+        </div>
         <section class="panel" id="queue">
           <div class="panelbar">
             <h2>Request queue</h2>
@@ -121,11 +135,126 @@
           </div>
           <div id="tickets"></div>
         </section>
+        <section class="panel" id="activity">
+          <div class="panelbar">
+            <h2>Recent activity</h2>
+            <span>Since sign-in</span>
+          </div>
+          <div id="history"></div>
+        </section>
         <footer class="foot">
-          ServeShiftAI · Phase 1 preview <span id="updated"></span>
+          ServeShiftAI · Phase 2 preview <span id="updated"></span>
         </footer>
       </section>
     </main>
+    <dialog id="apiExplorer" aria-labelledby="apiTitle">
+      <div class="panelbar">
+        <h2 id="apiTitle">Service API</h2>
+        <div class="actions">
+          <button id="downloadSchema">OpenAPI JSON</button
+          ><button id="exitApi" class="plain">Close</button>
+        </div>
+      </div>
+      <div class="apiBody">
+        <div class="apiRoute">
+          <label>Operation<select id="operation"></select></label
+          ><button id="copyEndpoint">Copy URL</button>
+        </div>
+        <div id="callUrl"><b id="verb"></b><code id="endpoint"></code></div>
+        <p id="routeSummary"></p>
+        <small id="apiHint"></small>
+        <div class="authBox">
+          <form id="authorizeForm">
+            <label
+              >Gateway · HTTP Bearer<input
+                type="password"
+                autocomplete="off"
+                id="gatewayKey"
+                placeholder="Inference token without Bearer"
+                required /></label
+            ><button id="authorize" class="primary">Authorize</button>
+          </form>
+          <div id="authorized" hidden>
+            <strong>Gateway authorized</strong
+            ><button id="forget">Log out</button>
+          </div>
+          <small id="authNote" role="status"></small>
+          <div id="upCredentials" hidden>
+            <label>Upstream authentication<select id="scheme"></select></label>
+            <label id="upUserLabel"
+              >Username<input id="upUser" autocomplete="off"
+            /></label>
+            <label id="upKeyLabel"
+              ><span id="keyLabel">Credential</span
+              ><input type="password" autocomplete="off" id="upKey"
+            /></label>
+            <small id="upNote"></small>
+          </div>
+        </div>
+        <form id="apiForm">
+          <div id="parameters"></div>
+          <label id="bodyLabel"
+            >Request body · application/json<textarea
+              id="payload"
+              rows="7"
+              spellcheck="false"
+            ></textarea>
+          </label>
+          <details id="curlBlock">
+            <summary>cURL example</summary>
+            <pre id="curlText"></pre>
+            <button id="copyCurl" type="button">Copy cURL</button>
+          </details>
+          <details id="responseExample">
+            <summary>Example response</summary>
+            <pre id="exampleText"></pre>
+          </details>
+          <div class="apiRun">
+            <button id="execute" class="primary">Try it out</button
+            ><button id="cancelRequest" type="button" hidden>Cancel</button
+            ><button id="resetRequest" type="button">Reset</button
+            ><small id="responseStatus" role="status"></small>
+          </div>
+          <div id="apiError" role="alert"></div>
+          <pre id="responseBody" hidden></pre>
+        </form>
+      </div>
+    </dialog>
+    <dialog id="tryChat" aria-labelledby="chatTitle">
+      <form id="chatForm">
+        <div class="panelbar">
+          <h2 id="chatTitle">Test chat</h2>
+          <button type="button" id="closeChat">Close</button>
+        </div>
+        <div class="formbody">
+          <label
+            >Inference token<input
+              id="clientKey"
+              autocomplete="off"
+              type="password"
+              required
+          /></label>
+          <label
+            >Message<textarea
+              id="prompt"
+              required
+              rows="3"
+              maxlength="8000"
+              placeholder="Ask a question"
+            ></textarea>
+          </label>
+          <small
+            >This sends a single request to the gateway. A cold model may take
+            time to start.</small
+          >
+          <div id="answer" role="status"></div>
+        </div>
+        <div class="panelbar bottom">
+          <small id="chatTime"></small
+          ><button class="primary" id="sendChat">Send</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="editor" aria-labelledby="editTitle">
       <form id="serviceForm">
         <div class="panelbar">
@@ -147,6 +276,7 @@
             <label class="wide"
               >Interface<select id="interface">
                 <option value="chat">Chat completions</option>
+                <option value="idle">Idle workload</option>
                 <option value="custom">Custom API · OpenAPI / Swagger</option>
               </select></label
             >
@@ -206,8 +336,45 @@
             /></label>
             <label>Upstream model<input name="model" required /></label>
             <label class="check"
-              ><input name="enabled" type="checkbox" /> Enabled for
-              inference</label
+              ><input name="enabled" type="checkbox" /><span id="enableLabel"
+                >Enabled for inference</span
+              ></label
+            >
+          </fieldset>
+          <fieldset id="idleSettings" hidden>
+            <legend>Automatic scheduling</legend>
+            <label
+              >Idle delay (seconds)<input
+                type="number"
+                id="idleDelay"
+                min="0.1"
+                step="0.001"
+                max="86400"
+                value="60"
+                required
+            /></label>
+            <label
+              >Retry after exit (seconds)<input
+                type="number"
+                id="restartDelay"
+                min="0"
+                max="86400"
+                step="0.001"
+                value="0"
+                required
+            /></label>
+            <label class="check"
+              ><input type="checkbox" id="preemptible" />Interruptible · yield
+              to foreground work</label
+            >
+            <label class="check"
+              ><input type="checkbox" id="wholeHost" />Wait for the whole host
+              to be idle</label
+            >
+            <small class="wide"
+              >Zero retry delay requires manual resume after a failure. For a
+              real worker select a trusted port-zero profile, live admission and
+              at least one exclusive GPU.</small
             >
           </fieldset>
           <fieldset>

@@ -1,6 +1,7 @@
 //! Validated configuration and durable, versioned registry updates.
 //! No process launching or network I/O belongs in this crate.
 pub mod contract;
+pub mod contract_input;
 pub mod resources;
 use anyhow::{Result, ensure};
 use resources::{Budget, Request};
@@ -20,6 +21,9 @@ pub type Profiles = BTreeMap<String, Profile>;
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub executable: PathBuf,
+    /// Optional isolated working directory, also used as HOME.
+    #[serde(default)]
+    pub work_dir: Option<PathBuf>,
     pub args: Vec<String>,
     pub port: u16,
 }
@@ -34,7 +38,21 @@ pub enum Backend {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct IdlePolicy {
+    pub delay_ms: u64,
+    pub preemptible: bool,
+    #[serde(default)]
+    pub whole_host: bool,
+    /// Zero requires an explicit resume after a worker exits unexpectedly.
+    #[serde(default)]
+    pub restart_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Service {
+    #[serde(default)]
+    pub idle: Option<IdlePolicy>,
     pub id: String,
     pub name: String,
     pub enabled: bool,
@@ -72,11 +90,16 @@ pub fn validate(catalog: &Catalog, profiles: &Profiles, capacity: u16, listen: u
     let mut ports = BTreeSet::new();
     for (id, p) in profiles {
         ensure!(
-            token(id) && p.executable.is_absolute() && p.executable.is_file(),
+            token(id)
+                && p.executable.is_absolute()
+                && p.executable.is_file()
+                && p.work_dir
+                    .as_ref()
+                    .is_none_or(|dir| dir.is_absolute() && dir.is_dir()),
             "invalid operator profile"
         );
         ensure!(
-            p.port >= 1024 && p.port != listen && ports.insert(p.port),
+            p.port == 0 || (p.port >= 1024 && p.port != listen && ports.insert(p.port)),
             "invalid or duplicate profile port"
         );
         ensure!(
@@ -99,11 +122,37 @@ pub fn validate(catalog: &Catalog, profiles: &Profiles, capacity: u16, listen: u
                 && !s.name.chars().any(char::is_control),
             "invalid display name"
         );
-        ensure!(
-            (s.operations.is_empty() && token(&s.model) && (1..=16).contains(&s.aliases.len()))
-                || (!s.operations.is_empty() && s.aliases.is_empty()),
-            "invalid model or alias count"
-        );
+        if let Some(policy) = &s.idle {
+            ensure!(
+                s.aliases.is_empty()
+                    && s.operations.is_empty()
+                    && s.model.is_empty()
+                    && s.port == 0
+                    && s.backend != Backend::Http,
+                "idle work cannot expose routes or control external servers"
+            );
+            ensure!(
+                (100..=86400000).contains(&policy.delay_ms)
+                    && (policy.restart_ms == 0 || (1000..=86400000).contains(&policy.restart_ms)),
+                "invalid idle grace or restart delay"
+            );
+            if s.backend == Backend::Process {
+                ensure!(
+                    catalog.budget.live && s.resources.gpu_count > 0 && s.resources.exclusive,
+                    "idle GPU workers require live exclusive placement"
+                );
+            }
+        } else {
+            ensure!(
+                s.backend != Backend::Process || s.port != 0,
+                "worker profile is idle-only"
+            );
+            ensure!(
+                (s.operations.is_empty() && token(&s.model) && (1..=16).contains(&s.aliases.len()))
+                    || (!s.operations.is_empty() && s.aliases.is_empty()),
+                "invalid model or alias count"
+            );
+        }
         contract::validate(&s.operations)?;
         for alias in &s.aliases {
             ensure!(
@@ -181,6 +230,11 @@ impl Store {
         db.execute_batch("CREATE TABLE IF NOT EXISTS catalog (singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, services TEXT NOT NULL);
             INSERT OR IGNORE INTO catalog VALUES(1,0,'[]');")?;
         Ok(Self { db, _lock: lock })
+    }
+    /// A trusted foreground child holds this lock via stdin. On abrupt
+    /// daemon death a replacement must wait until the previous child exits.
+    pub fn child_guard(&self) -> std::io::Result<File> {
+        self._lock.try_clone()
     }
     pub fn load(&self) -> Result<Catalog> {
         let (revision, data): (u64, String) = self.db.query_row(

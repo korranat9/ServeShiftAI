@@ -7,7 +7,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use registry::{Backend, contract};
+use registry::{Backend, Service, contract, contract_input::Auth};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -27,6 +27,12 @@ pub async fn probe(State(app): State<App>, Path(id): Path<String>) -> Result<Jso
         .into_iter()
         .find(|s| s.id == id)
         .ok_or(Problem(StatusCode::NOT_FOUND, "not_found"))?;
+    if s.idle.is_some() {
+        return Err(Problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "worker_has_no_endpoint",
+        ));
+    }
     if s.backend == Backend::Mock {
         return Ok(Json(json!({"ready":true,"synthetic":true})));
     }
@@ -39,6 +45,74 @@ pub async fn probe(State(app): State<App>, Path(id): Path<String>) -> Result<Jso
         .await
         .is_ok_and(|r| r.status().is_success());
     Ok(Json(json!({"ready":ready,"synthetic":false})))
+}
+
+fn operation<'a>(
+    service: &'a Service,
+    method: &Method,
+    path: &str,
+) -> Result<&'a contract::Operation, Problem> {
+    service
+        .operations
+        .iter()
+        .filter(|o| o.matches(method.as_str(), path))
+        .min_by_key(|o| o.path.matches('{').count())
+        .ok_or(Problem(StatusCode::NOT_FOUND, "operation_not_registered"))
+}
+
+fn upstream_auth(
+    service: &Service,
+    method: &Method,
+    path: &str,
+    headers: &HeaderMap,
+) -> Result<Option<(String, header::HeaderValue)>, Problem> {
+    let op = operation(service, method, path)?;
+    if service.backend == Backend::Mock || op.input.auth.is_empty() {
+        return Ok(None);
+    }
+    let auth = headers.get("x-serveshift-authorization");
+    let key = headers.get("x-serveshift-key");
+    for option in &op.input.auth {
+        let (name, value) = match option {
+            Auth::Anonymous if key.is_none() && auth.is_none() => return Ok(None),
+            Auth::Header { name } => (name.clone(), key),
+            Auth::Basic | Auth::Bearer => {
+                let prefix = if *option == Auth::Bearer {
+                    "Bearer "
+                } else {
+                    "Basic "
+                };
+                (
+                    "authorization".into(),
+                    auth.filter(|a| {
+                        a.to_str()
+                            .ok()
+                            .is_some_and(|v| v.starts_with(prefix) && v.len() > prefix.len())
+                    }),
+                )
+            }
+            _ => continue,
+        };
+        if let Some(v) = value.filter(|v| !v.is_empty()) {
+            let gateway = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|h| h.to_str().ok())
+                .and_then(|s| s.strip_prefix("Bearer "));
+            if v.to_str()
+                .ok()
+                .is_some_and(|s| Some(s.strip_prefix("Bearer ").unwrap_or(s)) == gateway)
+            {
+                return Err(Problem(StatusCode::BAD_REQUEST, "use_distinct_credentials"));
+            }
+            let mut v = v.clone();
+            v.set_sensitive(true);
+            return Ok(Some((name, v)));
+        }
+    }
+    Err(Problem(
+        StatusCode::UNAUTHORIZED,
+        "upstream_credentials_required",
+    ))
 }
 
 pub async fn handle(
@@ -55,15 +129,21 @@ pub async fn handle(
         .ok_or(Problem(StatusCode::NOT_FOUND, "not_found"))?;
     let (id, _) = path.split_once('/').ok_or(missing)?;
     let path = &path[id.len()..];
-    let lease = app.scheduler.route(id, path, method.as_str()).await?;
-    if lease.service.backend == Backend::Mock {
-        let op = lease
-            .service
-            .operations
+    // Reject missing credentials before admission, then re-check the leased
+    // operation in case the operator edited a cold service concurrently.
+    {
+        let catalog = app.scheduler.snapshot().catalog;
+        let service = catalog
+            .services
             .iter()
-            .filter(|o| o.matches(method.as_str(), path))
-            .min_by_key(|o| o.path.matches('{').count())
+            .find(|s| s.id == id && s.enabled)
             .ok_or(Problem(StatusCode::NOT_FOUND, "not_found"))?;
+        upstream_auth(service, &method, path, &headers)?;
+    }
+    let lease = app.scheduler.route(id, path, method.as_str()).await?;
+    let credential = upstream_auth(&lease.service, &method, path, &headers)?;
+    if lease.service.backend == Backend::Mock {
+        let op = operation(&lease.service, &method, path)?;
         let code = StatusCode::from_u16(op.status)
             .map_err(|_| Problem(StatusCode::INTERNAL_SERVER_ERROR, "invalid_status"))?;
         return Ok(if matches!(op.status, 204 | 205) {
@@ -78,6 +158,9 @@ pub async fn handle(
         url.push_str(query);
     }
     let mut req = app.client.request(method, url).body(body);
+    if let Some((name, value)) = credential {
+        req = req.header(name, value);
+    }
     for name in [header::CONTENT_TYPE, header::ACCEPT] {
         if let Some(v) = headers.get(&name) {
             req = req.header(name, v)
