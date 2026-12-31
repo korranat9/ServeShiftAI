@@ -1,0 +1,18 @@
+"""Optional Chrome smoke test with its own disposable registry."""
+
+import os
+import subprocess
+
+from gateway import ADMIN, ROOT, Gateway
+
+
+if __name__ == "__main__":
+    harness = Gateway()
+    try:
+        harness.setUp()
+        subprocess.run(
+            ["node", "tests/dashboard.cjs"], cwd=ROOT, check=True, timeout=60,
+            env=dict(os.environ, TEST_ADMIN=ADMIN, TEST_PORT=str(harness.port)),
+        )
+    finally:
+        harness.doCleanups()

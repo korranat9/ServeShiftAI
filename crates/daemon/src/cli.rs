@@ -8,6 +8,12 @@ use std::{path::PathBuf, time::Duration};
 pub enum Action {
     /// Print live host metrics, resource reservations, queue and service state.
     Status,
+    /// Print a compact live snapshot every second until interrupted.
+    Watch {
+        /// Exit after this many samples. Omit for continuous output.
+        #[arg(long, value_parser=clap::value_parser!(u32).range(1..))]
+        count: Option<u32>,
+    },
     /// Start a service and retain it until stopped or returned to auto.
     Start { id: String },
     /// Disable new traffic and release after active requests finish.
@@ -45,6 +51,27 @@ pub async fn run(command: Action, port: u16, admin: String) -> Result<()> {
     };
     let export = matches!(command, Action::Export);
     let request = match command {
+        Action::Watch { count } => {
+            let mut remaining = count;
+            loop {
+                let value = client
+                    .get(format!("{root}/status"))
+                    .bearer_auth(&admin)
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .json::<Value>()
+                    .await?;
+                print_sample(&value);
+                if let Some(n) = &mut remaining {
+                    *n -= 1;
+                    if *n == 0 {
+                        return Ok(());
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
         Action::Status | Action::Export => client.get(format!("{root}/status")),
         Action::Start { id } => action(&id, "start")?,
         Action::Stop { id } => action(&id, "stop")?,
@@ -72,4 +99,50 @@ pub async fn run(command: Action, port: u16, admin: String) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn print_sample(snapshot: &Value) {
+    let host = &snapshot["host"];
+    let mode = if snapshot["free"]["live"] == true {
+        "live"
+    } else {
+        "simulation"
+    };
+    println!(
+        "{} | slots {}/{} | waiting {}",
+        mode,
+        snapshot["reserved"],
+        snapshot["capacity"],
+        snapshot["queue"].as_array().map_or(0, Vec::len)
+    );
+    if host.is_null() {
+        println!("Awaiting host telemetry");
+    } else {
+        println!(
+            "  CPU {:.1}% of {} threads | RAM {} / {} MiB available",
+            host["cpu_percent"].as_f64().unwrap_or_default(),
+            host["threads"],
+            host["ram_available_mib"],
+            host["ram_total_mib"]
+        );
+        for g in host["gpus"].as_array().into_iter().flatten() {
+            println!(
+                "  {} {} | load {}% | VRAM {} / {} MiB free | {} C | {} W | fan {}%",
+                g["name"],
+                g["id"],
+                g["utilization"],
+                g["free_mib"],
+                g["total_mib"],
+                g["temperature"],
+                g["watts"],
+                g["fan"]
+            );
+        }
+    }
+    for s in snapshot["services"].as_array().into_iter().flatten() {
+        println!(
+            "  {} {} | active {} | devices {} | blocked by {}",
+            s["id"], s["state"], s["active"], s["devices"], s["blocked_by"]
+        );
+    }
 }

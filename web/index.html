@@ -164,6 +164,35 @@
                 placeholder="Or paste JSON or YAML here"
               ></textarea>
               <button type="button" id="preview">Preview routes</button>
+              <details id="manual">
+                <summary>Add a route without a specification</summary>
+                <div class="cardrow">
+                  <label
+                    >Path<input id="routePath" placeholder="/items/{id}"
+                  /></label>
+                  <label
+                    >Method<select id="routeMethod">
+                      <option>GET</option>
+                      <option>POST</option>
+                      <option>PATCH</option>
+                      <option>PUT</option>
+                      <option>DELETE</option>
+                    </select></label
+                  >
+                  <label
+                    >Status<input
+                      id="routeStatus"
+                      type="text"
+                      value="200"
+                      inputmode="numeric"
+                      maxlength="3"
+                  /></label>
+                </div>
+                <label
+                  >Sample JSON<textarea id="routeExample" rows="3">{}</textarea>
+                </label>
+                <button type="button" id="addRoute">Add route</button>
+              </details>
               <p role="alert" id="specError"></p>
               <p>
                 Choose the paths to publish under <code id="prefix"></code>.

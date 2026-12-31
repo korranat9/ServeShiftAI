@@ -169,7 +169,7 @@ function render(s) {
         control(
           "start",
           state.pinned ? "Pinned" : "Start",
-          state.pinned || state.state === "draining",
+          state.pinned || !!state.blocked_by || state.state === "draining",
         ),
         control("probe", "Test"),
         control("stop", "Stop", !spec.enabled),
@@ -196,6 +196,10 @@ function render(s) {
           : spec.aliases.join(", "),
       );
       if (summary) info.append(node("small", summary));
+      if (state.blocked_by)
+        info.append(
+          node("small", "Waiting for " + state.blocked_by.replaceAll("_", " ")),
+        );
       if (state.devices.length)
         info.append(
           node("small", "Assigned " + state.devices.map(shortId).join(", ")),
@@ -317,6 +321,7 @@ function openForm(service) {
   draft = structuredClone(snapshot.catalog);
   editing = service?.id;
   form.reset();
+  $("manual").open = false;
   $("profile").replaceChildren(
     ...Object.entries(snapshot.profiles)
       .filter(([id]) =>
@@ -382,7 +387,6 @@ function openForm(service) {
   editor.showModal();
   editor.querySelector(".formbody").scrollTop = 0;
 }
-field("backend").onchange = controller;
 $("add").onclick = () => openForm();
 $("cancel").onclick = () => editor.close();
 async function commit(candidate) {
@@ -601,6 +605,36 @@ $("preview").onclick = async () => {
   } catch {
     $("specError").textContent =
       "Could not import. Check the spec version, 512 KiB limit, paths and 2xx responses.";
+  }
+};
+$("addRoute").onclick = async () => {
+  const path = $("routePath").value.trim();
+  const method = $("routeMethod").value.toLowerCase();
+  const status = $("routeStatus").value.trim();
+  $("specError").textContent = "";
+  const original = routes;
+  try {
+    const example = JSON.parse($("routeExample").value);
+    const response = {
+      description: "Manual route",
+      content: { "application/json": { example } },
+    };
+    const spec = {
+      openapi: "3.0.3",
+      paths: { [path]: { [method]: { responses: { [status]: response } } } },
+    };
+    const [route] = await request("openapi", "POST", JSON.stringify(spec));
+    if (original !== routes) return;
+    const chosen = selected("routes").map((i) => routes[i]);
+    displayRoutes([
+      ...chosen.filter((r) => r.path !== path || r.method !== route.method),
+      route,
+    ]);
+    $("manual").open = false;
+    $("routePath").value = "";
+  } catch {
+    $("specError").textContent =
+      "Check the path, numeric 2xx status and sample JSON.";
   }
 };
 function cardRow(id = "", mb = 8192) {

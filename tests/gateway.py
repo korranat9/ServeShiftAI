@@ -98,6 +98,7 @@ class Gateway(unittest.TestCase):
     def test_admin_cli_and_telemetry(self):
         wait(lambda: self.status()["host"] is not None)
         status = json.loads(self.cli("status"))
+        self.assertIn("MiB available", self.cli("watch", "--count", "1"))
         self.assertGreater(status["host"]["threads"], 0)
         self.assertGreater(status["host"]["ram_total_mib"], 0)
         self.assertEqual(status["profiles"], {"demo": self.upstream})

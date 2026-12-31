@@ -41,6 +41,7 @@ pub enum State {
 #[derive(Serialize)]
 pub struct Status {
     pub pinned: bool,
+    pub blocked_by: Option<&'static str>,
     pub devices: Vec<String>,
     pub id: String,
     pub state: State,
@@ -214,6 +215,11 @@ impl Scheduler {
                 .values()
                 .map(|e| Status {
                     pinned: e.pinned,
+                    blocked_by: if e.reserved() {
+                        None
+                    } else {
+                        a.place(&e.spec).err()
+                    },
                     devices: if e.reserved() {
                         e.devices.clone()
                     } else {
