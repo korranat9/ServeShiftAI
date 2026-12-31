@@ -19,7 +19,7 @@ from gateway import ADMIN, API, BINARY, unused_port, wait
 
 
 CHILD_SCRIPT = r"""
-import http.server, os, subprocess, sys, time
+import http.server, os, socketserver, subprocess, sys, time
 port, marker = int(sys.argv[1]), sys.argv[2]
 # Spawn a detached grandchild in a new session that ignores stdin closure.
 grandchild = subprocess.Popen(
@@ -31,6 +31,11 @@ grandchild = subprocess.Popen(
 )
 with open(marker, "w") as f:
     f.write(f"{os.getpid()} {grandchild.pid}\n")
+
+class S(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
@@ -45,7 +50,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b'{"id":"sup","object":"chat.completion","created":0,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}')
 
-http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+S(("127.0.0.1", port), H).serve_forever()
 """
 
 

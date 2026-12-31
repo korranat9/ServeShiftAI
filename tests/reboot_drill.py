@@ -28,8 +28,12 @@ from gateway import ROOT, unused_port, wait
 UNIT = "serveshiftai-reboot-drill.service"
 
 SLOW_COMFY_FIXTURE = r"""
-import http.server, json, sys, time
+import http.server, json, socketserver, sys, time
 port = int(sys.argv[1])
+class S(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
     def reply(self, data, mime="application/json"):
@@ -62,7 +66,7 @@ class H(http.server.BaseHTTPRequestHandler):
             self.server.ready = time.monotonic() + delay
             return self.reply({"prompt_id": self.server.key, "number": 1})
         self.send_response(404); self.end_headers()
-s = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+s = S(("127.0.0.1", port), H)
 s.key = ""; s.ready = 0
 s.serve_forever()
 """

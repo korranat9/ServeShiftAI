@@ -70,7 +70,7 @@ class Gateway(unittest.TestCase):
             self.daemon.wait(timeout=6)
 
     def call(self, path, token=API, method="GET", data=None, extra=None):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         try:
             conn.request(method, path, None if data is None else json.dumps(data),
                          {"Authorization": "Bearer " + token, "Content-Type": "application/json", **(extra or {})})
@@ -96,7 +96,7 @@ class Gateway(unittest.TestCase):
             [str(BINARY), "--port", str(self.port), *args], env=env, text=True, timeout=8)
 
     def raw_call(self, path, token=API, method="GET", data=None, extra=None):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         try:
             headers = {"Authorization": "Bearer " + token, **(extra or {})}
             if data is not None:
@@ -428,19 +428,21 @@ class Gateway(unittest.TestCase):
         self.spec.update(idle_ms=50)
         self.assertEqual(self.save(), 200)
         for cancel in (False, True):
-            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-            conn.request("POST", "/v1/chat/completions", json.dumps(dict(self.request, stream=True)),
-                         {"Authorization": "Bearer " + API, "Content-Type": "application/json"})
-            response = conn.getresponse()
-            self.assertEqual(response.status, 200)
-            self.assertTrue(response.readline().startswith(b"data: "))
-            time.sleep(0.11)
-            self.assertEqual(self.status()["services"][0]["active"], 1)
-            self.assertEqual(self.call("/admin/services/demo/drain", ADMIN, "POST")[0], 409)
-            if not cancel:
-                self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
-            response.close()
-            conn.close()
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            try:
+                conn.request("POST", "/v1/chat/completions", json.dumps(dict(self.request, stream=True)),
+                             {"Authorization": "Bearer " + API, "Content-Type": "application/json"})
+                response = conn.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertTrue(response.readline().startswith(b"data: "))
+                time.sleep(0.11)
+                self.assertEqual(self.status()["services"][0]["active"], 1)
+                self.assertEqual(self.call("/admin/services/demo/drain", ADMIN, "POST")[0], 409)
+                if not cancel:
+                    self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
+                response.close()
+            finally:
+                conn.close()
             wait(lambda: self.status()["reserved"] == 0)
 
     def test_auth_validation_persistence(self):

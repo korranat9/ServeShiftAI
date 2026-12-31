@@ -3,10 +3,19 @@
 import base64
 import json
 import os
+import socketserver
 import struct
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class LoopbackServer(ThreadingHTTPServer):
+    """Avoid reverse-DNS delays from HTTPServer.server_bind -> socket.getfqdn."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 SAMPLE_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -133,4 +142,4 @@ class Fixture(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     time.sleep(0.15)
-    ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Fixture).serve_forever()
+    LoopbackServer(("127.0.0.1", int(sys.argv[1])), Fixture).serve_forever()
