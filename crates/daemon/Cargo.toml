@@ -10,6 +10,8 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+sha2 = "0.10"
+tempfile.workspace = true
 base64 = "0.22"
 serde_json.workspace = true
 registry.workspace = true

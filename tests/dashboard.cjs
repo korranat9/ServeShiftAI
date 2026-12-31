@@ -50,6 +50,17 @@ const { chromium } = require("playwright-core"),
     await page.click("#access button");
     await page.waitForSelector("#rows .item");
 
+    await page.click("#accounts");
+    await page.fill("#personName", "tester");
+    await page.click("#createPerson button");
+    await page.getByText("Issue API key", { exact: true }).click();
+    await page.waitForSelector("#issuedSecret");
+    assert((await page.inputValue("#issuedSecret")).startsWith("ssa_"));
+    await page.click("#manageClose");
+    assert(!(await page.inputValue("#issuedSecret")));
+    await page.click("#packages");
+    await page.getByText(/No packages configured/).waitFor();
+    await page.click("#manageClose");
     await page.waitForSelector("#meters progress");
     await page.waitForSelector("#meters .sparkline");
     const allocation = await page.evaluate(

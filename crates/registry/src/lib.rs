@@ -1,5 +1,6 @@
 //! Validated configuration and durable, versioned registry updates.
 //! No process launching or network I/O belongs in this crate.
+pub mod accounts;
 pub mod contract;
 pub mod contract_input;
 pub mod jobs;

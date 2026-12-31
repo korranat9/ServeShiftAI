@@ -3,6 +3,8 @@ mod chat;
 mod cli;
 mod comfy;
 mod custom;
+mod manage;
+mod packages;
 mod schema;
 
 use anyhow::{Context, Result, ensure};
@@ -32,6 +34,9 @@ struct Args {
     /// Read trusted foreground launch profiles. Omit to disable launching executables.
     #[arg(long)]
     profiles: Option<PathBuf>,
+    /// Trusted model and service installation manifest.
+    #[arg(long)]
+    packages: Option<PathBuf>,
     /// Read operator-reviewed ComfyUI workflow specs keyed by service ID.
     #[arg(long)]
     workflows: Option<PathBuf>,
@@ -99,8 +104,21 @@ async fn main() -> Result<()> {
             max_bytes: args.archive_max_mib * 1024 * 1024,
         },
     )?;
+    let accounts = registry::accounts::Accounts::open(&args.db)?;
+    let packages = match args.packages {
+        Some(p) => serde_json::from_slice(&std::fs::read(p)?)?,
+        None => Vec::new(),
+    };
+    packages::validate(&packages)?;
     scheduler.monitor();
-    let router = api::routes(scheduler.clone(), client, admin, user, jobs, workflows);
+    let router = api::routes(
+        scheduler.clone(),
+        client,
+        (admin, user, accounts),
+        jobs,
+        workflows,
+        packages,
+    );
     eprintln!("ServeShiftAI listening on http://127.0.0.1:{}", args.port);
     let closing = scheduler.clone();
     axum::serve(listener, router)

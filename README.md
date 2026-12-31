@@ -6,6 +6,8 @@ ServeShiftAI is a self-hosted Rust gateway for workstations and home servers. A 
 
 > v0.1.0 release candidate. Simulation is the default. Opt-in live admission uses CPU, RAM and per-GPU measurements. Reservations cannot enforce hardware isolation.
 
+Use **Install** for approved model packages and **Users & keys** for individual credentials. See the [setup and permissions guide](docs/adr/0009-access-and-installation.md).
+
 ## Why this exists
 
 Imagine a chat model, an embedding service and an image generator sharing a workstation. Keeping everything resident may exhaust VRAM. Manually changing client URLs every time a service stops is tedious. ServeShiftAI separates a stable API from the services that come and go behind it. Operators choose which services it can manage. Existing AI engines perform the actual inference.

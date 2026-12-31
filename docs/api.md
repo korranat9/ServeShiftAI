@@ -194,3 +194,20 @@ Delay is 100 to 86,400,000 ms. The retry interval is zero or 1,000 to
 86,400,000 ms. Stop pauses persistently and auto resumes scheduling. No
 manual start, drain, HTTP probe or inference route is exposed for a worker.
 Status reports an optional idle_wait_ms countdown. See [idle policy](idle.md).
+
+## Installation and accounts
+
+See [access roles and installation](adr/0009-access-and-installation.md).
+The status response includes the authenticated console role. A valid key
+without the required administrative role returns 403. Missing, revoked and
+wrong-scope credentials return 401.
+
+- Owner-only `GET /admin/accounts` returns users and key metadata.
+- Owner-only `POST /admin/accounts` accepts JSON with `action` and `name`.
+  Use `create` with a role, `update` with both role and enabled, or `delete`.
+  Use `issue` with scope `api` or `console` to receive an ID and one-time
+  secret. For `revoke`, supply the full key ID as name.
+- Owner and admin `GET /admin/packages` lists services, byte totals and
+  registration state without source or target paths. `POST /admin/packages/{id}`
+  returns the new revision, 409 for contention or duplicate registration,
+  422 for invalid configuration or 502 for a file transfer or verification failure.

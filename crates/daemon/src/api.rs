@@ -1,15 +1,15 @@
+use crate::manage::{Auth, authenticate};
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Request, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::{StatusCode, header},
-    middleware::{self, Next},
+    middleware,
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
 use registry::{Catalog, workflows::Workflows};
 use runtime::{Failure, Scheduler};
 use serde_json::{Value, json};
-use subtle::ConstantTimeEq;
 
 #[derive(Clone)]
 pub struct App {
@@ -47,18 +47,6 @@ impl From<Failure> for Problem {
         }
     }
 }
-async fn authenticate(State(expected): State<String>, req: Request, next: Next) -> Response {
-    let token = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|x| x.to_str().ok())
-        .and_then(|x| x.strip_prefix("Bearer "))
-        .unwrap_or("");
-    if !bool::from(expected.as_bytes().ct_eq(token.as_bytes())) {
-        return Problem(StatusCode::UNAUTHORIZED, "unauthorized").into_response();
-    }
-    next.run(req).await
-}
 async fn models(State(a): State<App>) -> Json<Value> {
     let items: Vec<_> = a
         .scheduler
@@ -74,11 +62,15 @@ async fn models(State(a): State<App>) -> Json<Value> {
 }
 #[derive(serde::Serialize)]
 struct AdminStatus {
+    role: String,
     #[serde(flatten)]
     snapshot: runtime::Snapshot,
     workflow_names: std::collections::BTreeMap<String, String>,
 }
-async fn status(State(a): State<App>) -> Json<AdminStatus> {
+async fn status(
+    State(a): State<App>,
+    axum::Extension(role): axum::Extension<String>,
+) -> Json<AdminStatus> {
     let snapshot = a.scheduler.snapshot();
     let workflow_names = snapshot
         .catalog
@@ -92,6 +84,7 @@ async fn status(State(a): State<App>) -> Json<AdminStatus> {
         })
         .collect();
     Json(AdminStatus {
+        role,
         snapshot,
         workflow_names,
     })
@@ -118,10 +111,10 @@ async fn control(
 pub fn routes(
     scheduler: Scheduler,
     client: reqwest::Client,
-    admin: String,
-    user: String,
+    (admin, user, accounts): (String, String, registry::accounts::Accounts),
     jobs: registry::jobs::Jobs,
     workflows: Workflows,
+    packages: Vec<crate::packages::Package>,
 ) -> Router {
     let inference = Router::new()
         .merge(crate::comfy::routes())
@@ -138,7 +131,10 @@ pub fn routes(
         .route("/v1/audio/speech", post(crate::chat::handle))
         .route("/v1/detections", post(crate::chat::handle))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
-        .route_layer(middleware::from_fn_with_state(user, authenticate));
+        .route_layer(middleware::from_fn_with_state(
+            Auth(accounts.clone(), user, false),
+            authenticate,
+        ));
     let control = Router::new()
         .route("/admin/status", get(status))
         .route(
@@ -149,7 +145,12 @@ pub fn routes(
         .route("/admin/services/{id}/probe", post(crate::custom::probe))
         .route("/admin/services/{id}/{action}", post(control))
         .route("/admin/openapi", post(crate::custom::preview))
-        .route_layer(middleware::from_fn_with_state(admin, authenticate));
+        .merge(crate::manage::routes(accounts.clone()))
+        .merge(crate::packages::routes(packages, scheduler.clone()))
+        .route_layer(middleware::from_fn_with_state(
+            Auth(accounts, admin, true),
+            authenticate,
+        ));
     Router::new().merge(inference).merge(control)
         .route("/health",get(||async{Json(json!({"ok":true}))}))
         .route("/",get(||async{Html(include_str!("../../../web/index.html"))}))

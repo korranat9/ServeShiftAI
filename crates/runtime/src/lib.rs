@@ -253,6 +253,11 @@ impl Scheduler {
                 .collect(),
         }
     }
+    pub fn validate_install(&self, next: &Catalog) -> Result<(), Failure> {
+        let a = self.inner.lock().expect("scheduler");
+        registry::validate(next, &a.profiles, a.capacity, a.listen).map_err(|_| Failure::Invalid)
+    }
+
     pub fn update(&self, mut next: Catalog) -> Result<u64, Failure> {
         let mut a = self.inner.lock().expect("scheduler");
         if a.closing {

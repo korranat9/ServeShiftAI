@@ -56,6 +56,61 @@ class Gateway(unittest.TestCase):
         self.spec = self.catalog["services"][0]
         self.spec.update(backend="process", port=self.upstream, idle_ms=2000)
 
+    def test_account_scopes_roles_and_revocation(self):
+        def change(action, name="sam", **fields):
+            return self.call("/admin/accounts", ADMIN, "POST",
+                             dict(action=action, name=name, **fields))
+        self.assertEqual(change("create", role="operator")[0], 200)
+        self.assertEqual(change("create", role="admin")[0], 422)
+        api = change("issue", scope="api")[1]
+        console = change("issue", scope="console")[1]["secret"]
+        self.assertEqual(self.call("/admin/status", api["secret"])[0], 401)
+        self.assertEqual(self.call("/v1/models", console)[0], 401)
+        self.assertEqual(self.call("/admin/status", console)[1]["role"], "operator")
+        self.assertEqual(self.call("/admin/catalog", console, "PUT", {})[0], 403)
+        self.assertEqual(self.call("/admin/accounts", console)[0], 403)
+        self.assertNotIn(api["secret"], json.dumps(self.call("/admin/accounts", ADMIN)))
+        self.stop()
+        self.start()
+        self.assertEqual(self.call("/v1/models", api["secret"])[0], 200)
+        for role, enabled, expected in [("viewer", True, 403), ("operator", False, 401),
+                                        ("admin", True, 202)]:
+            self.assertEqual(change("update", role=role, enabled=enabled)[0], 200)
+            self.assertEqual(self.call("/admin/services/demo/auto", console, "POST")[0], expected)
+        self.assertEqual(self.call("/admin/accounts", console)[0], 403)
+        self.assertEqual(change("revoke", name=api["id"])[0], 200)
+        self.assertEqual(self.call("/v1/models", api["secret"])[0], 401)
+        self.assertEqual(change("delete")[0], 200)
+        self.assertEqual(self.call("/admin/status", console)[0], 401)
+        self.assertFalse(self.call("/admin/accounts", ADMIN)[1]["keys"])
+
+    def test_install_verifies_and_never_overwrites(self):
+        import hashlib
+        self.stop()
+        source, target = self.folder / "source", self.folder / "weights"
+        source.write_bytes(b"model")
+        asset = dict(source=str(source), target=str(target), bytes=5,
+                     sha256=hashlib.sha256(b"model").hexdigest())
+        service = dict(self.spec, id="extra", aliases=["extra"], backend="mock", port=0)
+        (self.folder / "packages.json").write_text(json.dumps([dict(service=service, files=[asset])]))
+        self.start(["--packages", "packages.json"])
+        def install():
+            return self.call("/admin/packages/extra", ADMIN, "POST")[0]
+        self.assertNotIn(str(source), json.dumps(self.call("/admin/packages", ADMIN)))
+        source.write_bytes(b"wrong")
+        self.assertEqual(install(), 502)
+        self.assertFalse(target.exists())
+        self.assertEqual(len(self.status()["catalog"]["services"]), 1)
+        source.write_bytes(b"model")
+        target.write_bytes(b"other")
+        self.assertEqual(install(), 502)
+        self.assertEqual(target.read_bytes(), b"other")
+        target.unlink()
+        self.assertEqual(install(), 200)
+        self.assertEqual(target.read_bytes(), b"model")
+        self.assertEqual(install(), 409)
+        self.assertTrue(self.call("/admin/packages", ADMIN)[1][0]["registered"])
+
     def start(self, extra_args=()):
         self.daemon = subprocess.Popen(
             [str(BINARY), "--port", str(self.port), "--demo", "--profiles", "profiles.json", *extra_args],

@@ -96,6 +96,8 @@ function pickUnusedPort(preferred) {
 }
 const errors = {
   401: "The admin token was rejected.",
+  403: "Your current role does not allow this action.",
+  502: "Model verification failed. Check the source, size, checksum and destination.",
   409: "Busy service, insufficient capacity or outdated settings. Check reservations and reopen the editor.",
   422: "Check service IDs, aliases, GPU eligibility, resource limits and approved profiles.",
   400: "Some fields are missing or invalid.",
@@ -109,7 +111,7 @@ async function request(path, method = "GET", payload) {
         typeof payload === "string" ? "text/plain" : "application/json",
     },
     body: typeof payload === "string" ? payload : JSON.stringify(payload),
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(path.startsWith("packages/") ? 7200000 : 6000),
   });
   if (!res.ok)
     throw Error(errors[res.status] || "Gateway unavailable. Try again.");
@@ -190,6 +192,11 @@ function protocolBadge(spec) {
 }
 
 function render(s) {
+  const canEdit = ["owner", "admin"].includes(s.role);
+  $("accounts").hidden = s.role !== "owner";
+  for (const id of ["packages", "resources", "add", "newWorker", "importBtn"])
+    $(id).hidden = !canEdit;
+
   const specs = s.catalog.services;
   const enabled = specs.filter((x) => x.enabled);
   $("connection").textContent = "Gateway online";
@@ -337,7 +344,8 @@ function render(s) {
             actions.append(control("drain", "Drain", state.active !== 0));
           actions.append(control("probe", "Test"));
         }
-        actions.append(button("Edit", () => openForm(spec)));
+        if (s.role === "viewer") actions.replaceChildren();
+        if (canEdit) actions.append(button("Edit", () => openForm(spec)));
         const r = spec.resources;
         const info = node("div", "");
         const titleRow = node("div", "", "serviceHead");
@@ -509,6 +517,10 @@ async function refresh() {
     render(snapshot);
   } catch (e) {
     if (id !== generation) return;
+    if (snapshot && e.message === errors[401]) {
+      location.reload();
+      return;
+    }
     if (!snapshot) {
       token = "";
       $("accessError").textContent = e.message;
@@ -1525,3 +1537,213 @@ $("chatForm").onsubmit = async (event) => {
     $("sendChat").disabled = false;
   }
 };
+
+// Owner-managed credentials and operator-approved packages.
+{
+  const dialog = $("management"),
+    roles = ["client", "viewer", "operator", "admin"];
+  let mode,
+    busy = false;
+  for (const role of roles) $("personRole").add(new Option(role, role));
+  function clearIssued() {
+    $("issued").hidden = true;
+    $("issuedSecret").value = "";
+  }
+  dialog.onclose = () => {
+    clearIssued();
+    $("manageRows").replaceChildren();
+  };
+  dialog.oncancel = clearIssued;
+  $("manageClose").onclick = () => {
+    clearIssued();
+    dialog.close();
+  };
+  $("hideIssued").onclick = clearIssued;
+  $("copyIssued").onclick = async () => {
+    const input = $("issuedSecret");
+    input.select();
+    try {
+      await navigator.clipboard.writeText(input.value);
+      $("manageStatus").textContent = "Key copied.";
+    } catch {
+      $("manageStatus").textContent = "Copy the selected key manually.";
+    }
+  };
+  async function loadManagement(path, body) {
+    if (busy) return;
+    busy = true;
+    if (path) clearIssued();
+    const view = mode;
+    $("manageStatus").textContent = path?.startsWith("packages/")
+      ? "Installing and verifying model files…"
+      : "Loading…";
+    $("manageRows").inert = true;
+    try {
+      const result = path ? await request(path, "POST", body) : null;
+      if (result?.secret && dialog.open && view === mode) {
+        $("issuedSecret").value = result.secret;
+        $("issued").querySelector("strong").textContent =
+          "Key " +
+          result.id.slice(0, 10) +
+          " · Save now. It will only appear once.";
+        $("issued").hidden = false;
+        $("issuedSecret").select();
+      }
+      const data = await request(view);
+      if (!dialog.open || view !== mode) return;
+      const rows = $("manageRows");
+      rows.replaceChildren();
+      if (view === "packages") {
+        if (!data.length)
+          rows.append(
+            node(
+              "p",
+              "No packages configured. Start the daemon with --packages and a reviewed manifest.",
+            ),
+          );
+        for (const { service: s, bytes, registered } of data) {
+          const row = node("section", "");
+          const r = s.resources;
+          row.append(
+            pair(
+              s.name,
+              [
+                s.id,
+                s.protocol,
+                s.backend,
+                bytes
+                  ? (bytes / 1048576).toFixed(1) + " MiB download or copy"
+                  : "Service only",
+              ].join(" · "),
+            ),
+            node(
+              "small",
+              r.cpu_threads +
+                " CPU threads · " +
+                r.ram_mib +
+                " MiB RAM · " +
+                r.gpu_count +
+                " GPU × " +
+                r.vram_mib +
+                " MiB VRAM",
+            ),
+            button(
+              registered ? "Registered" : "Install",
+              () => loadManagement("packages/" + encodeURIComponent(s.id)),
+              registered,
+            ),
+          );
+          rows.append(row);
+        }
+        if (path) void refresh();
+      } else {
+        for (const u of data.users) {
+          const row = node("section", "");
+          const controls = node("div", "", "actions"),
+            sel = node("select", "");
+          sel.setAttribute("aria-label", "Role for " + u.name);
+          for (const role of roles)
+            sel.add(new Option(role, role, false, u.role === role));
+          const update = (role, enabled) =>
+            loadManagement("accounts", {
+              action: "update",
+              name: u.name,
+              role,
+              enabled,
+            });
+          controls.append(
+            sel,
+            button("Save role", () => update(sel.value, u.enabled)),
+            button(u.enabled ? "Disable" : "Enable", () =>
+              update(u.role, !u.enabled),
+            ),
+          );
+          for (const scope of ["console", "api"]) {
+            if (scope === "console" ? u.role === "client" : u.role === "viewer")
+              continue;
+            controls.append(
+              button(
+                scope === "api" ? "Issue API key" : "Issue console key",
+                () =>
+                  loadManagement("accounts", {
+                    action: "issue",
+                    name: u.name,
+                    scope,
+                  }),
+                !u.enabled,
+              ),
+            );
+          }
+          controls.append(
+            button("Delete", () => {
+              if (confirm("Delete " + u.name + " and revoke all keys?"))
+                loadManagement("accounts", { action: "delete", name: u.name });
+            }),
+          );
+          row.append(
+            pair(u.name, u.role + " · " + (u.enabled ? "Active" : "Disabled")),
+            controls,
+          );
+          for (const k of data.keys.filter((k) => k.owner === u.name)) {
+            const line = node("div", "", "actions");
+            line.append(
+              node(
+                "small",
+                k.scope +
+                  " · " +
+                  k.id.slice(0, 10) +
+                  " · " +
+                  new Date(k.issued * 1000).toLocaleString(),
+              ),
+              button("Revoke", () => {
+                if (confirm("Revoke this " + k.scope + " key?"))
+                  loadManagement("accounts", { action: "revoke", name: k.id });
+              }),
+            );
+            row.append(line);
+          }
+          rows.append(row);
+        }
+        if (!data.users.length)
+          rows.append(node("p", "Create your first user, then issue a key."));
+      }
+      $("manageStatus").textContent = path
+        ? view === "packages"
+          ? "Installed. Open Services to start or test."
+          : "Access updated."
+        : "";
+      if (body?.action === "create") $("personName").value = "";
+    } catch (e) {
+      $("manageStatus").textContent =
+        view === "accounts" && e.message === errors[422]
+          ? "Check the username, role and key scope. Names must be unique."
+          : e.message;
+    } finally {
+      busy = false;
+      $("manageRows").inert = false;
+      if (dialog.open && view !== mode) loadManagement();
+    }
+  }
+  $("createPerson").onsubmit = (e) => {
+    e.preventDefault();
+    loadManagement("accounts", {
+      action: "create",
+      name: $("personName").value,
+      role: $("personRole").value,
+    });
+  };
+  for (const tab of ["packages", "accounts"])
+    $(tab).onclick = () => {
+      mode = tab;
+      const users = mode === "accounts";
+      $("createPerson").hidden = !users;
+      $("manageTitle").textContent = users
+        ? "Users & keys"
+        : "Install services";
+      $("manageHint").textContent = users
+        ? "Client · inference only. Viewer · monitoring only. Operator · control and inference. Admin · operator plus configuration and installs. Only the owner manages users. API keys share service history."
+        : "Approved packages only. Files are verified before registration. Existing files are never replaced.";
+      dialog.showModal();
+      loadManagement();
+    };
+}

@@ -1227,3 +1227,38 @@ input[type="range"] {
   min-width: 0;
   max-width: 100%;
 }
+
+#management {
+  width: min(780px, 96vw);
+}
+.manageBody {
+  padding: 0 1.4rem 1.5rem;
+}
+#manageRows > section,
+#issued {
+  padding: 1rem 0;
+  border-top: 1px solid currentColor;
+}
+#management .actions {
+  flex-wrap: wrap;
+  margin: 0.6rem 0;
+  justify-content: flex-start;
+}
+#management .actions > :is(input, select) {
+  width: auto;
+  max-width: 100%;
+}
+#management small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+#manageStatus {
+  margin: 0.8rem 0;
+  font-weight: 600;
+}
+#issuedSecret {
+  margin: 0.8rem 0;
+}
+#management [hidden] {
+  display: none;
+}

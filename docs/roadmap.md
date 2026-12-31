@@ -39,3 +39,10 @@ See the [two-card exercise](basalt.md) and [worker ownership limits](adr/0004-id
 - [x] Automated dependency and permissive license review (`scripts/audit_deps.py`, [dependencies.md](dependencies.md), [NOTICE](../NOTICE)).
 - [x] CI and release automation (`.github/workflows/ci.yml`, `.github/workflows/release.yml`).
 - [x] Release performance baselines separating gateway overhead from model inference latency ([benchmarks.md](benchmarks.md), `tests/measure.py`, `tests/benchmark_engines.py`).
+
+## Phase 5 · Local administration
+
+- [x] Install approved models and register services from the dashboard.
+- [x] Manage local roles, issue scoped credentials and revoke individual keys.
+- [ ] Complete a 24-hour simulated gateway soak and review memory samples.
+- [ ] Exercise full model workloads under sustained mixed traffic.

@@ -11,6 +11,9 @@
 
 ### Added
 
+- Operator-approved one-click packages with verified local or HTTPS assets and examples for E5 and RT-DETR.
+- Owner-managed local accounts, role-based console controls, individual API keys and an opt-in simulated soak test.
+
 - Dashboard Studio for operator-reviewed ComfyUI graphs, with bounded input controls and linked dimensions.
 
 - Upgraded dashboard UX with inline SVG telemetry sparklines, CPU/RAM/VRAM radial gauges, per-GPU memory allocation map, one-click service presets, auto-slug IDs, common port/readiness dropdowns, GiB/duration quick-picks, catalog import and guided API explorer forms with detection bounding-box overlays.
