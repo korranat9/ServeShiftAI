@@ -165,6 +165,30 @@ class Gateway(unittest.TestCase):
             engine.terminate()
             engine.wait(timeout=4)
 
+    def test_abandoned_startup_does_not_hold_slots_until_deadline(self):
+        self.spec.update(readiness="/unready", startup_ms=60000, queue_ms=300)
+        self.assertEqual(self.save(), 200)
+        self.assertEqual(self.chat()[0], 504)
+        wait(lambda: self.status()["reserved"] == 0, seconds=2)
+        self.assertEqual(self.status()["services"][0]["state"], "cold")
+
+    def test_unrelated_listener_cannot_be_adopted(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", self.upstream))
+            listener.listen()
+            self.assertEqual(self.save(), 200)
+            self.assertEqual(self.chat()[0], 503)
+            self.assertEqual(self.status()["services"][0]["error"], "port_in_use")
+            self.assertEqual(listener.getsockname()[1], self.upstream)
+
+    def test_bad_chat_never_starts_work(self):
+        for invalid in ({"model": "missing"}, {"stream": "yes"}, {"messages": []}):
+            with self.subTest(invalid=invalid):
+                status, _ = self.call("/v1/chat/completions", API, "POST",
+                                      dict(self.request, **invalid))
+                self.assertIn(status, (400, 404))
+        self.assertEqual(self.status()["services"][0]["starts"], 0)
+
     def test_readiness_timeout_releases_reservation(self):
         self.spec.update(readiness="/unready", startup_ms=350)
         self.assertEqual(self.save(), 200)

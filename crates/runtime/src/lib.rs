@@ -68,6 +68,7 @@ struct Entry {
     starts: u64,
     error: Option<&'static str>,
     fresh: bool,
+    cancel: Option<oneshot::Sender<()>>,
 }
 impl Entry {
     fn new(spec: Service) -> Self {
@@ -80,6 +81,7 @@ impl Entry {
             starts: 0,
             error: None,
             fresh: false,
+            cancel: None,
         }
     }
     fn active(&self) -> u16 {
@@ -319,6 +321,8 @@ impl Inner {
     fn start(&mut self, id: &str) {
         let e = self.entries.get_mut(id).expect("registered");
         e.state = State::Starting;
+        let (cancel, rx) = oneshot::channel();
+        e.cancel = Some(cancel);
         e.starts += 1;
         e.error = None;
         let tx = self.tx.clone();
@@ -326,7 +330,7 @@ impl Inner {
         let s = e.spec.clone();
         let client = self.client.clone();
         tokio::spawn(async move {
-            let result = lifecycle::launch(&s, profile, &client).await;
+            let result = lifecycle::launch(&s, profile, &client, rx).await;
             let _ = tx.send(Event::Started(s.id, result));
         });
     }
@@ -345,7 +349,11 @@ impl Inner {
                 }
                 Event::Started(id, result) => {
                     let e = self.entries.get_mut(&id).expect("starting");
+                    e.cancel = None;
                     match result {
+                        Err("cancelled") => {
+                            e.state = State::Cold;
+                        }
                         Ok(child) => {
                             e.state = State::Ready;
                             e.instance = Some(child);
@@ -431,9 +439,25 @@ impl Inner {
             }
             self.queue.push(t);
         }
+        // Once the last waiter disappears there is no reason to keep probing.
+        // Retain the reservation through actual child cleanup. New arrivals
+        // during cancellation join the next launch.
+        let demanded: std::collections::BTreeSet<_> = self.queue.iter().map(|t| &t.id).collect();
         let mut evict = vec![];
         let mut candidates = vec![];
         for (id, e) in &mut self.entries {
+            if !demanded.contains(id) {
+                if let Some(cancel) = e.cancel.take() {
+                    let _ = cancel.send(());
+                    e.state = State::Draining;
+                }
+                if e.fresh && e.active == 0 && e.state == State::Ready {
+                    evict.push(id.clone());
+                    pressure = pressure.saturating_sub(e.spec.slots);
+                    e.fresh = false;
+                    continue;
+                }
+            }
             e.fresh = false;
             if e.state == State::Draining {
                 pressure = pressure.saturating_sub(e.spec.slots);

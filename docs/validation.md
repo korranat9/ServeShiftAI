@@ -55,3 +55,18 @@ responses and real loopback transport. Performance under real inference,
 Linux accelerator compatibility and device reclaim need separate validation.
 Do not extrapolate model speed from a fixture or assume API compatibility beyond
 the specific methods, fields and clients tested here.
+
+## Measure the gateway
+
+`python3 tests/measure.py` starts an isolated debug daemon and a test child
+that deliberately sleeps 150 ms before listening. It samples idle RSS and,
+on Linux, process CPU ticks over three seconds. Then it measures one cold
+call and 50 pairs of warm calls with fresh client connections. Each pair
+alternates direct-to-fixture and through-gateway requests. All 51 gateway
+calls must share a single launch. Set `SERVESHIFTAI_BIN` to an absolute binary
+path for a release build or a custom target directory.
+
+The difference of medians is descriptive. Process scheduling, connection
+reuse, thermal conditions and background activity can change it. A zero
+sample of CPU ticks can reflect timer resolution. The timings include no
+token generation, weights, accelerator initialization or device operations.

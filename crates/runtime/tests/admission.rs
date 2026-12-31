@@ -142,3 +142,33 @@ async fn failed_start_releases_capacity_and_edit_allows_recovery() {
     s.close();
     assert!(matches!(s.acquire("bad").await, Err(Failure::Shutdown)));
 }
+
+#[tokio::test(start_paused = true)]
+async fn dropping_one_waiter_does_not_cancel_a_shared_launch() {
+    let (s, _dir) = open(vec![spec("shared", 1)], 1, 5);
+    let a = s.clone();
+    let abandoned = tokio::spawn(async move { a.acquire("shared").await });
+    tick().await;
+    assert_eq!(s.snapshot().services[0].state, State::Starting);
+    abandoned.abort();
+    let live = s.acquire("shared").await.unwrap();
+    assert_eq!(s.snapshot().services[0].starts, 1);
+    assert_eq!(s.snapshot().services[0].active, 1);
+    drop(live);
+    s.shutdown().await;
+    assert_eq!(s.snapshot().reserved, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn capacity_pressure_reclaims_only_the_needed_idle_slots() {
+    let (s, _dir) = open(vec![spec("a", 1), spec("b", 1), spec("c", 1)], 2, 5);
+    let (a, b) = tokio::join!(s.acquire("a"), s.acquire("b"));
+    drop(a.unwrap());
+    tick().await;
+    drop(b.unwrap());
+    tick().await;
+    let _c = s.acquire("c").await.unwrap();
+    assert_eq!(s.snapshot().services[0].state, State::Cold);
+    assert_eq!(s.snapshot().services[1].state, State::Ready);
+    assert_eq!(s.snapshot().reserved, 2);
+}

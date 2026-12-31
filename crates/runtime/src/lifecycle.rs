@@ -45,14 +45,9 @@ pub async fn launch(
     s: &Service,
     profile: Option<Profile>,
     client: &reqwest::Client,
+    cancel: tokio::sync::oneshot::Receiver<()>,
 ) -> Result<Instance, &'static str> {
     let budget = Duration::from_millis(s.startup_ms);
-    if s.backend == Backend::Mock {
-        return timeout(budget, sleep(Duration::from_millis(80)))
-            .await
-            .map(|_| Instance(None))
-            .map_err(|_| "startup_timeout");
-    }
     let mut instance = Instance(None);
     if s.backend == Backend::Process {
         let p = profile.ok_or("missing_profile")?;
@@ -72,6 +67,10 @@ pub async fn launch(
     }
     let url = format!("http://127.0.0.1:{}{}", s.port, s.readiness);
     let probe = async {
+        if s.backend == Backend::Mock {
+            sleep(Duration::from_millis(80)).await;
+            return Ok(());
+        }
         loop {
             if instance.exited() {
                 return Err("child_exited");
@@ -88,9 +87,11 @@ pub async fn launch(
             sleep(Duration::from_millis(60)).await;
         }
     };
-    let outcome = timeout(budget, probe)
-        .await
-        .unwrap_or(Err("startup_timeout"));
+    let outcome = tokio::select! {
+        biased;
+        _=cancel=>Err("cancelled"),
+        res=timeout(budget,probe)=>res.unwrap_or(Err("startup_timeout")),
+    };
     if let Err(kind) = outcome {
         return Err(if instance.stop(s.stop_ms).await {
             kind

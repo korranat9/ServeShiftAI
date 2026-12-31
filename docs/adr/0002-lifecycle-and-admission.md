@@ -49,3 +49,8 @@ must run in the foreground. The process backend probes a local port and cannot
 authenticate the owner of a socket. It refuses a preoccupied port on cold start.
 Recovery of an orphan from a hard crash is deferred. The registry persists
 definitions only. In-flight requests must not be replayed on restart.
+
+If the last waiting client leaves during startup, cancel the probe, stop the
+owned child and hold the reservation until cleanup. An individual cancellation
+cannot cancel another client's startup. New requests arriving during cleanup
+wait for a fresh launch.
