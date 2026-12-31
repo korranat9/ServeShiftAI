@@ -16,6 +16,8 @@ Scope: the whole repository. Read README.md, docs/architecture.md and the releva
 cargo fmt --all --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
+cargo build --locked
+python3 tests/gateway.py
 ```
 
 Do not require GPUs, administrator privileges or a live model for default tests. Never touch unrelated processes or start background jobs by default. Add an ADR for boundary changes. Mark acceptance items complete only with reproducible evidence.

@@ -1,0 +1,22 @@
+{
+  "revision": 0,
+  "services": [
+    {
+      "id": "demo",
+      "name": "Demo assistant",
+      "enabled": true,
+      "aliases": ["demo-chat", "demo-fast"],
+      "model": "synthetic",
+      "backend": "mock",
+      "port": 0,
+      "readiness": "/health",
+      "slots": 1,
+      "priority": 2,
+      "concurrency": 4,
+      "queue_ms": 30000,
+      "startup_ms": 10000,
+      "idle_ms": 15000,
+      "stop_ms": 3000
+    }
+  ]
+}

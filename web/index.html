@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>ServeShiftAI · Local console</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="shell bar">
+        <div class="brand">
+          <svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true">
+            <path
+              fill="#176151"
+              d="M1 14 12 3h19L20 14H1ZM1 29l11-11h19L20 29H1Z"
+            />
+            <path fill="#87d782" d="M20 14 31 3v11zM1 29l11-11H1z" /></svg
+          >ServeShift<span>AI</span>
+        </div>
+        <nav hidden id="navigation">
+          <a href="#overview">Overview</a><a href="#services">Services</a
+          ><a href="#queue">Queue</a>
+        </nav>
+        <button id="lock" class="plain" hidden>Lock console</button>
+      </div>
+    </header>
+    <main class="shell">
+      <section id="login">
+        <div class="eyebrow">Local administrator</div>
+        <h1>Connect to your gateway</h1>
+        <p>
+          Enter the admin token for this daemon. It stays in memory until you
+          lock the console or reload the page.
+        </p>
+        <form id="access">
+          <label
+            >Admin token<input
+              type="password"
+              id="secret"
+              required
+              autocomplete="off"
+              placeholder="SERVESHIFTAI_ADMIN_TOKEN"
+          /></label>
+          <button class="primary">Connect</button>
+        </form>
+        <p role="alert" id="accessError"></p>
+      </section>
+      <section id="console" hidden>
+        <div class="heading">
+          <div>
+            <div class="eyebrow" id="connection">Connecting</div>
+            <h1 id="title">Overview</h1>
+          </div>
+          <div class="actions">
+            <button id="export">Export registry</button
+            ><button class="primary" id="add">＋ Add service</button>
+          </div>
+        </div>
+        <div id="notice" role="status" hidden></div>
+        <div id="overview">
+          <div class="metrics">
+            <section class="card capacity">
+              <div class="capline">Resource slots <span>Simulated</span></div>
+              <div class="number" id="capacity"></div>
+              <div id="slots" aria-hidden="true"></div>
+            </section>
+            <section class="card">
+              Ready services
+              <div class="number" id="ready"></div>
+              <small id="models"></small>
+            </section>
+            <section class="card">
+              Active requests
+              <div class="number" id="active"></div>
+              <small id="limit"></small>
+            </section>
+            <section class="card">
+              Waiting
+              <div class="number" id="waiting"></div>
+              <small id="longest"></small>
+            </section>
+          </div>
+        </div>
+        <section class="panel" id="services">
+          <div class="panelbar">
+            <h2>Service registry</h2>
+            <span id="revision"></span>
+          </div>
+          <div id="rows"></div>
+          <footer>
+            Only idle services can be drained. HTTP services remain under
+            external control.
+          </footer>
+        </section>
+        <section class="panel" id="queue">
+          <div class="panelbar">
+            <h2>Request queue</h2>
+            <span>Priority with aging</span>
+          </div>
+          <div id="tickets"></div>
+        </section>
+        <footer class="foot">
+          ServeShiftAI · Phase 1 preview <span id="updated"></span>
+        </footer>
+      </section>
+    </main>
+    <dialog id="editor" aria-labelledby="editTitle">
+      <form id="serviceForm">
+        <div class="panelbar">
+          <h2 id="editTitle">Add service</h2>
+          <button type="button" class="plain" id="cancel">Close</button>
+        </div>
+        <div class="formbody">
+          <fieldset>
+            <legend>Identity</legend>
+            <label
+              >Display name<input name="name" required maxlength="96"
+            /></label>
+            <label
+              >Service ID<input
+                name="id"
+                required
+                pattern="[a-zA-Z0-9_\-]{1,48}"
+            /></label>
+            <label
+              >Model aliases · comma separated<input name="aliases" required
+            /></label>
+            <label>Upstream model<input name="model" required /></label>
+            <label class="check"
+              ><input name="enabled" type="checkbox" /> Enabled for
+              inference</label
+            >
+          </fieldset>
+          <fieldset>
+            <legend>Lifecycle</legend>
+            <label
+              >Controller<select name="backend">
+                <option value="mock">Mock · synthetic</option>
+                <option value="http">External HTTP</option>
+                <option value="process">Managed child</option>
+              </select></label
+            >
+            <label
+              >Loopback port<input
+                type="number"
+                name="port"
+                min="0"
+                max="65535"
+                required
+            /></label>
+            <p id="hint"></p>
+            <label>Readiness path<input name="readiness" required /></label>
+            <label
+              >Idle timeout (ms)<input
+                type="number"
+                name="idle_ms"
+                min="0"
+                max="86400000"
+                required
+            /></label>
+            <label
+              >Startup timeout (ms)<input
+                type="number"
+                name="startup_ms"
+                min="10"
+                max="600000"
+                required
+            /></label>
+            <label
+              >Stop timeout (ms)<input
+                type="number"
+                name="stop_ms"
+                min="10"
+                max="600000"
+                required
+            /></label>
+          </fieldset>
+          <fieldset>
+            <legend>Admission</legend>
+            <label
+              >Slots required<input type="number" name="slots" min="1" required
+            /></label>
+            <label
+              >Priority<select name="priority">
+                <option value="3">3 · Interactive</option>
+                <option value="2">2 · Normal</option>
+                <option value="1">1 · Batch</option>
+                <option value="0">0 · Low</option>
+              </select></label
+            >
+            <label
+              >Concurrency<input
+                name="concurrency"
+                type="number"
+                min="1"
+                max="128"
+                required
+            /></label>
+            <label
+              >Queue timeout (ms)<input
+                name="queue_ms"
+                type="number"
+                min="10"
+                max="3600000"
+                required
+            /></label>
+          </fieldset>
+          <div id="editError" role="alert"></div>
+        </div>
+        <div class="panelbar bottom">
+          <button class="warn" type="button" id="remove">Remove service</button
+          ><button id="save" class="primary">Save changes</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

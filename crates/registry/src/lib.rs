@@ -1,0 +1,218 @@
+//! Validated configuration and durable, versioned registry updates.
+//! No process launching or network I/O belongs in this crate.
+use anyhow::{Result, ensure};
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    path::{Path, PathBuf},
+};
+
+pub const MAX_SERVICES: usize = 128;
+pub type Profiles = BTreeMap<String, Profile>;
+
+/// Loaded from a trusted local file only. Never serialized by the admin API.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub executable: PathBuf,
+    pub args: Vec<String>,
+    pub port: u16,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Backend {
+    Mock,
+    Http,
+    Process,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub aliases: Vec<String>,
+    pub model: String,
+    pub backend: Backend,
+    /// Mock uses zero. Managed processes must match the local profile.
+    pub port: u16,
+    pub readiness: String,
+    pub slots: u16,
+    pub priority: u8,
+    pub concurrency: u16,
+    pub queue_ms: u64,
+    pub startup_ms: u64,
+    pub idle_ms: u64,
+    pub stop_ms: u64,
+}
+
+fn token(s: &str) -> bool {
+    (1..=128).contains(&s.len())
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_./:".contains(&c))
+}
+
+pub fn validate(
+    services: &[Service],
+    profiles: &Profiles,
+    capacity: u16,
+    listen: u16,
+) -> Result<()> {
+    ensure!(services.len() <= MAX_SERVICES, "too many services");
+    let mut ids = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
+    let mut ports = BTreeSet::new();
+    for (id, p) in profiles {
+        ensure!(
+            token(id) && p.executable.is_absolute() && p.executable.is_file(),
+            "invalid operator profile"
+        );
+        ensure!(
+            p.port >= 1024 && p.port != listen && ports.insert(p.port),
+            "invalid or duplicate profile port"
+        );
+        ensure!(
+            p.args.len() <= 128 && p.args.iter().all(|a| a.len() <= 4096 && !a.contains('\0')),
+            "invalid profile arguments"
+        );
+    }
+    for s in services {
+        ensure!(
+            token(&s.id)
+                && s.id.len() <= 48
+                && !s.id.contains(['/', ':', '.'])
+                && ids.insert(&s.id),
+            "invalid or duplicate service id"
+        );
+        ensure!(
+            !s.name.trim().is_empty()
+                && s.name.len() <= 96
+                && !s.name.chars().any(char::is_control),
+            "invalid display name"
+        );
+        ensure!(
+            token(&s.model) && (1..=16).contains(&s.aliases.len()),
+            "invalid model or alias count"
+        );
+        for alias in &s.aliases {
+            ensure!(
+                token(alias) && aliases.insert(alias),
+                "invalid or duplicate alias"
+            );
+        }
+        ensure!(
+            s.readiness.starts_with('/')
+                && token(&s.readiness)
+                && !s.readiness.contains("//")
+                && !s.readiness.contains(".."),
+            "invalid readiness path"
+        );
+        ensure!(
+            (1..=capacity).contains(&s.slots)
+                && s.priority <= 3
+                && (1..=128).contains(&s.concurrency),
+            "invalid capacity, priority or concurrency"
+        );
+        ensure!(
+            (10..=3600000).contains(&s.queue_ms)
+                && (10..=600000).contains(&s.startup_ms)
+                && (10..=600000).contains(&s.stop_ms)
+                && (0..=86400000).contains(&s.idle_ms),
+            "invalid timeouts"
+        );
+        match s.backend {
+            Backend::Mock => ensure!(s.port == 0, "mock port must be zero"),
+            Backend::Http => ensure!(
+                s.port >= 1024 && s.port != listen && !ports.contains(&s.port),
+                "invalid external port"
+            ),
+            Backend::Process => ensure!(
+                profiles.get(&s.id).is_some_and(|p| p.port == s.port),
+                "missing or mismatched local launch profile"
+            ),
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Catalog {
+    pub revision: u64,
+    pub services: Vec<Service>,
+}
+
+pub struct Store {
+    db: Connection,
+    _lock: File,
+}
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut lock_path = path.as_os_str().to_owned();
+        lock_path.push(".lock");
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(lock_path)?;
+        lock.try_lock()
+            .map_err(|_| anyhow::anyhow!("registry already in use"))?;
+        let db = Connection::open(path)?;
+        db.execute_batch("CREATE TABLE IF NOT EXISTS catalog (singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, services TEXT NOT NULL);
+            INSERT OR IGNORE INTO catalog VALUES(1,0,'[]');")?;
+        Ok(Self { db, _lock: lock })
+    }
+    pub fn load(&self) -> Result<Catalog> {
+        let (revision, data): (u64, String) = self.db.query_row(
+            "SELECT revision,services FROM catalog WHERE singleton=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok(Catalog {
+            revision,
+            services: serde_json::from_str(&data)?,
+        })
+    }
+    /// Compare-and-swap the whole registry so aliases never transition independently.
+    pub fn save(
+        &self,
+        candidate: &Catalog,
+        profiles: &Profiles,
+        capacity: u16,
+        listen: u16,
+    ) -> Result<u64> {
+        validate(&candidate.services, profiles, capacity, listen)?;
+        let count = self.db.execute(
+            "UPDATE catalog SET revision=revision+1, services=? WHERE singleton=1 AND revision=?",
+            rusqlite::params![
+                serde_json::to_string(&candidate.services)?,
+                candidate.revision
+            ],
+        )?;
+        ensure!(count == 1, "stale revision");
+        Ok(candidate.revision + 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn concurrent_open_stale_updates_and_recovery() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("registry.db");
+        let db = Store::open(&path)?;
+        assert!(Store::open(&path).is_err());
+        let c = db.load()?;
+        assert_eq!(db.save(&c, &Profiles::new(), 1, 8080)?, 1);
+        assert!(db.save(&c, &Profiles::new(), 1, 8080).is_err());
+        drop(db);
+        assert_eq!(Store::open(&path)?.load()?.revision, 1);
+        Ok(())
+    }
+}

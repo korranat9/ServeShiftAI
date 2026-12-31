@@ -3,10 +3,12 @@
 ## Phase 1 · Reliable foundation
 
 - [x] Persistent registry with optimistic updates, alias validation and a single local writer.
-- [ ] Shared slots, configurable priority, bounded waiting, cancellation and failure recovery.
-- [ ] Cold model discovery, Chat Completions and incremental SSE with one launch per service.
-- [ ] Operator dashboard with service editing, queue visibility and clear errors.
-- [ ] Verify cold and warm behavior, draining, timeout paths, tool passthrough and disconnects with deterministic fixtures.
+- [x] Shared slots, configurable priority, bounded waiting, cancellation and failure recovery.
+- [x] Cold model discovery, Chat Completions and incremental SSE with one launch per service.
+- [x] Operator dashboard with service editing, queue visibility and clear errors.
+- [x] Verify cold and warm behavior, draining, timeout paths, tool passthrough and disconnects with deterministic fixtures.
+
+See the [validation guide](validation.md) for reproducible checks and their limits.
 
 ## Phase 2 · Physical resources
 

@@ -1,0 +1,177 @@
+"""Black-box contract tests. Only starts processes owned by this test."""
+
+import concurrent.futures
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = Path(os.getenv("SERVESHIFTAI_BIN", ROOT / "target/debug/serveshiftai"))
+API, ADMIN = secrets.token_hex(24), secrets.token_hex(24)
+
+
+def unused_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def wait(check, seconds=5):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            if check():
+                return
+        except (ConnectionRefusedError, ConnectionResetError):
+            pass
+        time.sleep(0.025)
+    raise AssertionError("Condition did not hold before the deadline")
+
+
+class Gateway(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.port = unused_port()
+        self.upstream = unused_port()
+        self.folder = Path(self.tmp.name)
+        self.fixture = [str(ROOT / "examples/fixture.py"), str(self.upstream)]
+        profile = {"demo": {"executable": sys.executable, "args": self.fixture,
+                            "port": self.upstream}}
+        (self.folder / "profiles.json").write_text(json.dumps(profile))
+        self.log = (self.folder / "stderr").open("wb")
+        self.addCleanup(self.log.close)
+        self.start()
+        self.request = {"model": "demo-chat", "messages": [{"role": "user",
+                        "content": "test-private-sentinel"}]}
+        self.catalog = self.status()["catalog"]
+        self.spec = self.catalog["services"][0]
+        self.spec.update(backend="process", port=self.upstream, idle_ms=2000)
+
+    def start(self):
+        self.daemon = subprocess.Popen(
+            [str(BINARY), "--port", str(self.port), "--demo", "--profiles", "profiles.json"],
+            cwd=self.folder, stderr=self.log,
+            env=dict(os.environ, SERVESHIFTAI_API_TOKEN=API, SERVESHIFTAI_ADMIN_TOKEN=ADMIN))
+        self.addCleanup(self.stop)
+        wait(lambda: self.call("/health")[0] == 200)
+
+    def stop(self):
+        if self.daemon.poll() is None:
+            self.daemon.terminate()
+            self.daemon.wait(timeout=6)
+
+    def call(self, path, token=API, method="GET", data=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request(method, path, None if data is None else json.dumps(data),
+                         {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+            response = conn.getresponse()
+            body = response.read()
+            return response.status, json.loads(body) if body else None
+        finally:
+            conn.close()
+
+    def status(self):
+        return self.call("/admin/status", ADMIN)[1]
+
+    def save(self):
+        return self.call("/admin/catalog", ADMIN, "PUT", self.catalog)[0]
+
+    def chat(self):
+        return self.call("/v1/chat/completions", API, "POST", self.request)
+
+    def test_concurrent_cold_start_passthrough_and_drain(self):
+        self.assertEqual(self.save(), 200)
+        models = self.call("/v1/models")[1]["data"]
+        self.assertEqual([m["id"] for m in models], self.spec["aliases"])
+        self.assertEqual(self.status()["reserved"], 0)
+        self.request.update(tools=[{"type": "function", "function": {"name": "ping"}}],
+                            reasoning_effort="low", response_format={"type": "json_object"})
+        self.request["messages"][0]["content"] = [{"type": "text", "text": "test-private-sentinel"}]
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            replies = list(pool.map(lambda _: self.chat(), range(8)))
+        self.assertEqual(len({v["test"]["pid"] for _, v in replies}), 1)
+        for code, value in replies:
+            self.assertEqual(code, 200)
+            self.assertFalse(value["test"]["auth"] or value["test"]["secret"])
+            self.assertEqual(value["test"]["seen"], dict(self.request, model="synthetic"))
+            self.assertEqual(value["choices"][0]["message"]["tool_calls"][0]["function"]["name"], "ping")
+        self.assertEqual(self.chat()[0], 200)
+        self.assertEqual(self.status()["services"][0]["starts"], 1)
+        wait(lambda: self.status()["services"][0]["active"] == 0)
+        self.assertEqual(self.call("/admin/services/demo/drain", ADMIN, "POST")[0], 202)
+        wait(lambda: self.status()["reserved"] == 0)
+        self.assertNotIn(b"test-private-sentinel", (self.folder / "stderr").read_bytes())
+
+    def test_stream_lifetime_and_client_disconnect(self):
+        self.spec.update(idle_ms=50)
+        self.assertEqual(self.save(), 200)
+        for cancel in (False, True):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("POST", "/v1/chat/completions", json.dumps(dict(self.request, stream=True)),
+                         {"Authorization": "Bearer " + API, "Content-Type": "application/json"})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertTrue(response.readline().startswith(b"data: "))
+            time.sleep(0.11)
+            self.assertEqual(self.status()["services"][0]["active"], 1)
+            self.assertEqual(self.call("/admin/services/demo/drain", ADMIN, "POST")[0], 409)
+            if not cancel:
+                self.assertTrue(response.read().endswith(b"data: [DONE]\n\n"))
+            response.close()
+            conn.close()
+            wait(lambda: self.status()["reserved"] == 0)
+
+    def test_auth_validation_persistence(self):
+        self.assertEqual(self.call("/admin/status", API)[0], 401)
+        self.assertEqual(self.call("/v1/models", ADMIN)[0], 401)
+        self.assertEqual(self.call("/v1/models", "")[0], 401)
+        for key, invalid in (("slots", 3), ("aliases", ["a", "a"]), ("readiness", "//external"),
+                             ("backend", "shell"), ("port", self.port), ("executable", "/bin/sh")):
+            with self.subTest(key=key):
+                previous = self.spec.copy()
+                self.spec[key] = invalid
+                self.assertIn(self.save(), (400, 422))
+                self.spec.clear()
+                self.spec.update(previous)
+        self.spec["enabled"] = False
+        self.assertEqual(self.save(), 200)
+        self.assertEqual(self.save(), 409)
+        self.stop()
+        self.start()
+        self.assertEqual(self.call("/v1/models")[1]["data"], [])
+        self.assertEqual(self.chat()[0], 404)
+
+    def test_external_service_survives_gateway_shutdown(self):
+        port = unused_port()
+        engine = subprocess.Popen([sys.executable, self.fixture[0], str(port)])
+        try:
+            self.spec.update(backend="http", id="external", port=port, idle_ms=0)
+            self.assertEqual(self.save(), 200)
+            self.assertEqual(self.chat()[0], 200)
+            wait(lambda: self.status()["reserved"] == 0)
+            self.stop()
+            self.assertIsNone(engine.poll())
+        finally:
+            engine.terminate()
+            engine.wait(timeout=4)
+
+    def test_readiness_timeout_releases_reservation(self):
+        self.spec.update(readiness="/unready", startup_ms=350)
+        self.assertEqual(self.save(), 200)
+        self.assertEqual(self.chat()[0], 503)
+        self.assertEqual(self.status()["reserved"], 0)
+        self.assertEqual(self.status()["services"][0]["error"], "startup_timeout")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

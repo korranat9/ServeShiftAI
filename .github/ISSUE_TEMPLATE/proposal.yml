@@ -1,0 +1,19 @@
+name: Design proposal
+description: Propose a feature or an adapter.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case and constraints
+    validations:
+      required: true
+  - type: textarea
+    id: contract
+    attributes:
+      label: Proposed interface
+      description: Identify affected modules, alternatives and permission changes.
+  - type: textarea
+    id: validation
+    attributes:
+      label: Acceptance tests
+      description: Explain how to reproduce the behavior without requiring a specific GPU.

@@ -1,0 +1,114 @@
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Request, State},
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+};
+use registry::Catalog;
+use runtime::{Failure, Scheduler};
+use serde_json::{Value, json};
+use subtle::ConstantTimeEq;
+
+#[derive(Clone)]
+pub struct App {
+    pub scheduler: Scheduler,
+    pub client: reqwest::Client,
+}
+
+pub struct Problem(pub StatusCode, pub &'static str);
+impl IntoResponse for Problem {
+    fn into_response(self) -> Response {
+        (
+            self.0,
+            Json(json!({"error":{"message":self.1,"type":"gateway_error","code":self.1}})),
+        )
+            .into_response()
+    }
+}
+impl From<Failure> for Problem {
+    fn from(value: Failure) -> Self {
+        use Failure::*;
+        use StatusCode as C;
+        match value {
+            Unknown => Self(C::NOT_FOUND, "not_found"),
+            Expired => Self(C::GATEWAY_TIMEOUT, "queue_timeout"),
+            Full => Self(C::TOO_MANY_REQUESTS, "queue_full"),
+            Startup => Self(C::SERVICE_UNAVAILABLE, "startup_failed"),
+            Shutdown => Self(C::SERVICE_UNAVAILABLE, "shutting_down"),
+            Conflict => Self(C::CONFLICT, "busy_or_stale"),
+            Invalid => Self(C::UNPROCESSABLE_ENTITY, "invalid_configuration"),
+            Storage => Self(C::INTERNAL_SERVER_ERROR, "storage_failure"),
+        }
+    }
+}
+async fn authenticate(State(expected): State<String>, req: Request, next: Next) -> Response {
+    let token = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|x| x.to_str().ok())
+        .and_then(|x| x.strip_prefix("Bearer "))
+        .unwrap_or("");
+    if !bool::from(expected.as_bytes().ct_eq(token.as_bytes())) {
+        return Problem(StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+    }
+    next.run(req).await
+}
+async fn models(State(a): State<App>) -> Json<Value> {
+    let items: Vec<_> = a
+        .scheduler
+        .snapshot()
+        .catalog
+        .services
+        .into_iter()
+        .filter(|s| s.enabled)
+        .flat_map(|s| s.aliases)
+        .map(|id| json!({"object":"model","id":id,"created":0,"owned_by":"local"}))
+        .collect();
+    Json(json!({"object":"list","data":items}))
+}
+async fn status(State(a): State<App>) -> Json<runtime::Snapshot> {
+    Json(a.scheduler.snapshot())
+}
+async fn save(
+    State(a): State<App>,
+    body: Result<Json<Catalog>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Value>, Problem> {
+    let Json(c) = body.map_err(|_| Problem(StatusCode::BAD_REQUEST, "invalid_catalog"))?;
+    Ok(Json(json!({"revision":a.scheduler.update(c)?})))
+}
+async fn drain(State(a): State<App>, Path(id): Path<String>) -> Result<StatusCode, Problem> {
+    a.scheduler.drain(&id)?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+pub fn routes(
+    scheduler: Scheduler,
+    client: reqwest::Client,
+    admin: String,
+    user: String,
+) -> Router {
+    let inference = Router::new()
+        .route("/v1/models", get(models))
+        .route("/v1/chat/completions", post(crate::chat::handle))
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
+        .route_layer(middleware::from_fn_with_state(user, authenticate));
+    let control = Router::new()
+        .route("/admin/status", get(status))
+        .route("/admin/catalog", axum::routing::put(save))
+        .route("/admin/services/{id}/drain", post(drain))
+        .route_layer(middleware::from_fn_with_state(admin, authenticate));
+    Router::new().merge(inference).merge(control)
+        .route("/health",get(||async{Json(json!({"ok":true}))}))
+        .route("/",get(||async{Html(include_str!("../../../web/index.html"))}))
+        .route("/app.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/app.js"))}))
+        .route("/style.css",get(||async{([(header::CONTENT_TYPE,"text/css")],include_str!("../../../web/style.css"))}))
+        .layer(middleware::map_response(|mut res:Response|async move{
+            let h=res.headers_mut();
+            h.insert(header::CACHE_CONTROL,header::HeaderValue::from_static("no-store"));
+            h.insert(header::CONTENT_SECURITY_POLICY,header::HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'"));
+            h.insert(header::X_CONTENT_TYPE_OPTIONS,header::HeaderValue::from_static("nosniff"));
+            res
+        })).with_state(App{scheduler,client})
+}

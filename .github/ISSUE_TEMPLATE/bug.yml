@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a reproducible failure with synthetic data.
+body:
+  - type: markdown
+    attributes:
+      value: Please use private vulnerability reporting for security issues. Never include tokens or real prompts.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include commit, OS, architecture and backend type.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Include synthetic service definitions and exact steps.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true

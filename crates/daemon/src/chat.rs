@@ -1,0 +1,100 @@
+use crate::api::{App, Problem};
+use axum::{
+    Json,
+    body::Body,
+    extract::{State, rejection::JsonRejection},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use futures_util::StreamExt;
+use registry::Backend;
+use runtime::Lease;
+use serde_json::{Value, json};
+use std::{
+    convert::Infallible,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+pub async fn handle(
+    State(app): State<App>,
+    input: Result<Json<Value>, JsonRejection>,
+) -> Result<Response, Problem> {
+    let bad = Problem(StatusCode::BAD_REQUEST, "invalid_chat_request");
+    let Json(mut payload) = input.map_err(|e| Problem(e.status(), "invalid_json"))?;
+    if !payload["messages"]
+        .as_array()
+        .is_some_and(|m| !m.is_empty())
+        || payload.get("stream").is_some_and(|v| !v.is_boolean())
+    {
+        return Err(bad);
+    }
+    let alias = payload["model"].as_str().ok_or(bad)?.to_string();
+    let lease = app.scheduler.acquire(&alias).await?;
+    if lease.service.backend == Backend::Mock {
+        return Ok(mock(lease, alias, payload["stream"] == true));
+    }
+    let url = format!(
+        "http://127.0.0.1:{}/v1/chat/completions",
+        lease.service.port
+    );
+    payload["model"] = Value::String(lease.service.model.clone());
+    let upstream = app
+        .client
+        .post(url)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|_| Problem(StatusCode::BAD_GATEWAY, "upstream_unavailable"))?;
+    let status = upstream.status();
+    if status.is_redirection() {
+        return Err(Problem(StatusCode::BAD_GATEWAY, "redirect_refused"));
+    }
+    let mime = upstream
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let mime = match mime.split(';').next().unwrap_or("").trim() {
+        "text/event-stream" => "text/event-stream",
+        "application/json" => "application/json",
+        _ => "application/octet-stream",
+    };
+    let body = async_stream::stream! {
+        let _lease=lease;
+        let mut stream=upstream.bytes_stream();
+        while let Some(part)=stream.next().await{yield part;}
+    };
+    Ok((
+        status,
+        [(header::CONTENT_TYPE, mime)],
+        Body::from_stream(body),
+    )
+        .into_response())
+}
+
+fn mock(lease: Lease, model: String, stream: bool) -> Response {
+    let created = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let id = format!("chatcmpl-mock-{}", created.as_nanos());
+    let created = created.as_secs();
+    let message = "Synthetic response from the local mock.";
+    if !stream {
+        return Json(json!({"id":id,"object":"chat.completion","created":created,"model":model,
+          "choices":[{"index":0,"message":{"role":"assistant","content":message},"finish_reason":"stop"}]})).into_response();
+    }
+    let chunks = async_stream::stream! {
+        let _lease=lease;
+        for (delta,reason) in [(json!({"role":"assistant"}),None),(json!({"content":message}),None),(json!({}),Some("stop"))]{
+            let item=json!({"id":id,"object":"chat.completion.chunk","created":created,"model":model,"choices":[{"index":0,"delta":delta,"finish_reason":reason}]});
+            yield Ok::<_,Infallible>(format!("data: {item}\n\n"));
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        yield Ok("data: [DONE]\n\n".to_string());
+    };
+    (
+        [(header::CONTENT_TYPE, "text/event-stream")],
+        Body::from_stream(chunks),
+    )
+        .into_response()
+}
