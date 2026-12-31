@@ -159,6 +159,31 @@ class Gateway(unittest.TestCase):
         self.assertEqual(login(code)[0], 401)
         self.assertNotIn(seed, json.dumps(self.call("/admin/accounts", ADMIN)))
 
+    def test_viewer_and_legacy_keys_cannot_use_session_inference(self):
+        account = dict(name="member")
+        password = secrets.token_hex(20)
+        def change(action, **fields):
+            return self.call("/admin/accounts", ADMIN, "POST", dict(account, action=action, **fields))
+        def preview(value):
+            return self.call("/v1/chat/completions", "", "POST", self.request,
+                             {"Authorization": "Session " + value})[0]
+        self.assertEqual(change("create", role="operator")[0], 200)
+        self.allow("member", ["demo"])
+        for key in [ADMIN, API, change("issue", scope="console")[1]["secret"],
+                    change("issue", scope="api")[1]["secret"]]:
+            self.assertEqual(preview(key), 401)
+        self.assertEqual(change("password", password=password)[0], 200)
+        def login():
+            return self.call("/auth/login", "", "POST",
+                             dict(account, action="login", password=password))[1]["session"]
+        old = login()
+        self.assertEqual(preview(old), 200)
+        self.assertEqual(change("update", role="viewer", enabled=True)[0], 200)
+        self.assertEqual(preview(old), 401)
+        viewer = login()
+        self.assertEqual(len(self.call("/admin/status", viewer)[1]["services"]), 1)
+        self.assertEqual(preview(viewer), 401)
+
     def test_account_scopes_roles_and_revocation(self):
         def change(action, name="sam", **fields):
             return self.call("/admin/accounts", ADMIN, "POST",

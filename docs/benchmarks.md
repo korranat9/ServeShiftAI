@@ -54,3 +54,33 @@ NVIDIA telemetry confirmation and model reload) are documented separately in
   seconds and exclude the separate `/usr/bin/nvidia-smi` polling subprocess.
 - Cold start times are dominated by Python, CUDA, model loading and engine
   readiness rather than gateway scheduling.
+
+## Concurrent account sessions
+
+The opt-in mixed workload uses a private test daemon, a temporary registry
+and the [media adapters](video.md). Run it only on an available host with
+two compatible CUDA GPUs and the three model directories already prepared.
+
+```sh
+cargo build --locked
+python3 tests/benchmark_engines.py --media /absolute/path/to/media --mixed-seconds 120
+```
+
+This mode creates separate accounts for E5 on GPU 0, RT-DETR on GPU 1
+and MakHamTTS on CPU. Each account can call one service. The test checks
+denied cross-service requests before starting and rejected sessions after
+sign-out. One cold request per engine runs concurrently. The timed phase
+submits one concurrent batch per cycle with up to one second of rest
+between batches. It checks the vector length, detection response structure
+and WAV header. Median and p95 include the gateway and model. The results
+measure latency under low-rate mixed traffic.
+
+A Linux debug build at `cf6a0cb` with two RTX 5060 Ti cards completed 74
+warm batches in 120 seconds. All 222 timed requests passed output checks.
+Each session was denied on a different service and after sign-out.
+
+| Workload | Cold (ms) | Warm median (ms) | Warm p95 (ms) |
+| --- | ---: | ---: | ---: |
+| E5, GPU 0 | 4827.67 | 9.353 | 10.800 |
+| RT-DETR, GPU 1 | 5007.65 | 25.367 | 28.782 |
+| MakHamTTS, CPU | 4506.66 | 630.973 | 661.394 |

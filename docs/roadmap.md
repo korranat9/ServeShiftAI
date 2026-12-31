@@ -46,4 +46,4 @@ See the [two-card exercise](basalt.md) and [worker ownership limits](adr/0004-id
 - [x] Manage local roles, issue scoped credentials and revoke individual keys.
 - [x] Support first-run account setup, private render history and signed-in dashboard inference.
 - [ ] Complete a 24-hour simulated gateway soak and review memory samples.
-- [ ] Exercise full model workloads under sustained mixed traffic.
+- [x] Exercise E5, RT-DETR and MakHamTTS concurrently with independent restricted sessions. See the [two-minute run](benchmarks.md#concurrent-account-sessions).

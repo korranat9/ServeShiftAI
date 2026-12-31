@@ -6,6 +6,9 @@ time are reported separately. Never modifies any running daemon.
 """
 
 import argparse
+import concurrent.futures
+import http.client
+import secrets
 import base64
 import json
 import math
@@ -39,6 +42,61 @@ def summarize(samples):
         "median_ms": round(statistics.median(samples), 3),
         "p95_ms": round(ordered[math.ceil(len(ordered) * 0.95) - 1], 3),
     }
+
+
+def mixed_sessions(port, workloads, seconds):
+    """Run paired GPU and CPU requests through independent restricted sessions."""
+    def request(path, body, credential, scheme="Bearer", expected=200):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        try:
+            conn.request("POST", path, json.dumps(body), {
+                "Content-Type": "application/json", "Authorization": scheme + " " + credential})
+            response = conn.getresponse()
+            data = response.read()
+            if response.status != expected:
+                raise RuntimeError(f"{path} returned {response.status}, expected {expected}")
+            return data
+        finally:
+            conn.close()
+
+    sessions = []
+    for name in ("e5", "detect", "speech"):
+        password = secrets.token_hex(24)
+        request("/admin/accounts", dict(action="create", name=name, role="client"), ADMIN)
+        request("/admin/accounts", dict(action="password", name=name, password=password), ADMIN)
+        request("/admin/grants", dict(action="limit", name=name, services=[name]), ADMIN)
+        signed = request("/auth/login", dict(action="login", name=name, password=password), "")
+        sessions.append(json.loads(signed)["session"])
+
+    def sample(i):
+        _, _, path, payload, _, _ = workloads[i]
+        start = time.monotonic()
+        data = request(path, payload, sessions[i], "Session")
+        if i == 0:
+            valid = len(json.loads(data)["data"][0]["embedding"]) == 384
+        elif i == 1:
+            valid = isinstance(json.loads(data)["data"], list)
+        else:
+            valid = data.startswith(b"RIFF") and data[8:12] == b"WAVE" and len(data) > 44
+        if not valid:
+            raise RuntimeError(f"Invalid response from {path}")
+        return 1000 * (time.monotonic() - start)
+
+    for i, (_, _, path, payload, _, _) in enumerate(workloads):
+        request(path, payload, sessions[(i+1) % 3], "Session", 404)
+    samples = [[], [], []]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+        cold = list(executor.map(sample, range(3)))
+        start = time.monotonic()
+        while time.monotonic() - start < seconds:
+            for series, latency in zip(samples, executor.map(sample, range(3))):
+                series.append(latency)
+            time.sleep(min(1, max(0, seconds - (time.monotonic() - start))))
+    for i, (_, _, path, payload, _, _) in enumerate(workloads):
+        request("/admin/me", {"action": "logout"}, sessions[i])
+        request(path, payload, sessions[i], "Session", 401)
+    print(json.dumps({w[0]: dict(cold_ms=round(cold[i], 2), **summarize(samples[i]))
+                      for i, w in enumerate(workloads)}, indent=2))
 
 
 def main(args):
@@ -150,6 +208,9 @@ def main(args):
                  {"model": "makham-tts", "input": os.environ.get("SERVESHIFTAI_SPEECH_SAMPLE", "123"), "voice": "female", "response_format": "wav"},
                  10),
             ]
+            if args.mixed_seconds:
+                mixed_sessions(p_gw, workloads, args.mixed_seconds)
+                return
             results = {}
             for name, up_port, path, gw_body, dir_body, pairs in workloads:
                 cold_ms, _ = post(f"http://127.0.0.1:{p_gw}{path}", gw_body, API)
@@ -178,4 +239,9 @@ def main(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--media", type=Path, required=True)
-    main(parser.parse_args())
+    parser.add_argument("--mixed-seconds", type=int, default=0,
+                        help="Exercise three restricted sessions concurrently for up to one hour")
+    args = parser.parse_args()
+    if not 0 <= args.mixed_seconds <= 3600:
+        parser.error("Duration must be between 0 and 3600 seconds")
+    main(args)

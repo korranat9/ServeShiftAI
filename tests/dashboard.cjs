@@ -452,6 +452,26 @@ const { chromium } = require("playwright-core"),
     assert(await page.locator("#payload").evaluate((el) => el.readOnly));
     assert(await page.isHidden("#studio"));
     await page.click("#exitApi");
+    await go("settings");
+    await page.click("#upgrade");
+    await page.waitForSelector("#setup");
+    await page.click("#setupBack");
+    await page.waitForSelector("#console");
+    await page.click("#upgrade");
+    const ownerPassword = require("node:crypto")
+      .randomBytes(18)
+      .toString("hex");
+    await page.fill("#setupName", "owner");
+    await page.fill("#setupPassword", ownerPassword);
+    await page.fill("#setupRepeat", ownerPassword);
+    await page.click("#setupSubmit");
+    await page.waitForSelector("#overview");
+    await go("settings");
+    assert(await page.isHidden("#upgrade"));
+    assert(await page.isVisible("#personal"));
+    await page.click("#accounts");
+    await page.getByText("Installation admin", { exact: false }).waitFor();
+    await page.click("#manageClose");
     await page.click("#lock");
     await page.waitForSelector("#login");
     await page.waitForSelector("html[data-theme=dark]");

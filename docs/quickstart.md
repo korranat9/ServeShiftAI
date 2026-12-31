@@ -6,7 +6,7 @@ Use a recent stable Rust toolchain with Cargo, a C compiler for bundled SQLite a
 
 ## Start with the synthetic service
 
-Run the following from the repository root in a private terminal. Use separate random values. The demo registry is created once.
+Run the following from the repository root in a private terminal. The demo registry is created once.
 
 ```sh
 umask 077
