@@ -294,7 +294,7 @@ impl Scheduler {
         self.acquire_for(|s| s.id == id && s.operations.iter().any(|o| o.matches(method, path)))
             .await
     }
-    async fn acquire_for(&self, accept: impl Fn(&Service) -> bool) -> Result<Lease, Failure> {
+    pub async fn acquire_for(&self, accept: impl Fn(&Service) -> bool) -> Result<Lease, Failure> {
         let (reply, rx) = oneshot::channel();
         {
             let mut a = self.inner.lock().expect("scheduler");

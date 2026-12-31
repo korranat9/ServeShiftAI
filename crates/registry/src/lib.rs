@@ -2,6 +2,7 @@
 //! No process launching or network I/O belongs in this crate.
 pub mod contract;
 pub mod contract_input;
+pub mod jobs;
 pub mod resources;
 use anyhow::{Result, ensure};
 use resources::{Budget, Request};
@@ -48,9 +49,21 @@ pub struct IdlePolicy {
     pub restart_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    #[default]
+    Chat,
+    ChatResponses,
+    Embeddings,
+    Comfy,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Service {
+    #[serde(default)]
+    pub protocol: Protocol,
     #[serde(default)]
     pub idle: Option<IdlePolicy>,
     pub id: String,
@@ -122,6 +135,12 @@ pub fn validate(catalog: &Catalog, profiles: &Profiles, capacity: u16, listen: u
                 && !s.name.chars().any(char::is_control),
             "invalid display name"
         );
+        if s.protocol != Protocol::Chat {
+            ensure!(
+                s.idle.is_none() && s.operations.is_empty() && s.backend != Backend::Mock,
+                "native protocols require a live engine"
+            );
+        }
         if let Some(policy) = &s.idle {
             ensure!(
                 s.aliases.is_empty()
@@ -142,6 +161,11 @@ pub fn validate(catalog: &Catalog, profiles: &Profiles, capacity: u16, listen: u
                     "idle GPU workers require live exclusive placement"
                 );
             }
+        } else if s.protocol == Protocol::Comfy {
+            ensure!(
+                s.model.is_empty() && s.aliases.is_empty() && s.concurrency == 1 && s.port != 0,
+                "ComfyUI needs a dedicated single-job server"
+            );
         } else {
             ensure!(
                 s.backend != Backend::Process || s.port != 0,

@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::StreamExt;
-use registry::Backend;
+use registry::{Backend, Protocol};
 use runtime::Lease;
 use serde_json::{Value, json};
 use std::{
@@ -17,26 +17,56 @@ use std::{
 
 pub async fn handle(
     State(app): State<App>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Response, Problem> {
-    let bad = Problem(StatusCode::BAD_REQUEST, "invalid_chat_request");
+    let path = uri.path();
     let Json(mut payload) = input.map_err(|e| Problem(e.status(), "invalid_json"))?;
-    if !payload["messages"]
-        .as_array()
-        .is_some_and(|m| !m.is_empty())
-        || payload.get("stream").is_some_and(|v| !v.is_boolean())
-    {
+    let input = &payload["input"];
+    let (valid, error) = match path {
+        "/v1/embeddings" => (
+            (input.is_string() || input.as_array().is_some_and(|v| !v.is_empty()))
+                && payload.get("stream").is_none(),
+            "invalid_embedding_request",
+        ),
+        "/v1/responses" => (
+            (input.is_string() || input.is_array())
+                && ["background", "store"]
+                    .iter()
+                    .all(|k| payload.get(k).is_none_or(|x| x == false))
+                && payload.get("previous_response_id").is_none(),
+            "invalid_stateless_response_request",
+        ),
+        _ => (
+            payload["messages"]
+                .as_array()
+                .is_some_and(|m| !m.is_empty()),
+            "invalid_chat_request",
+        ),
+    };
+    let bad = Problem(StatusCode::BAD_REQUEST, error);
+    if !valid || payload.get("stream").is_some_and(|v| !v.is_boolean()) {
         return Err(bad);
     }
+    if path == "/v1/responses" {
+        payload["store"] = json!(false);
+    }
     let alias = payload["model"].as_str().ok_or(bad)?.to_string();
-    let lease = app.scheduler.acquire(&alias).await?;
+    let lease = app
+        .scheduler
+        .acquire_for(|s| {
+            s.aliases.contains(&alias)
+                && match path {
+                    "/v1/embeddings" => s.protocol == Protocol::Embeddings,
+                    "/v1/responses" => s.protocol == Protocol::ChatResponses,
+                    _ => matches!(s.protocol, Protocol::Chat | Protocol::ChatResponses),
+                }
+        })
+        .await?;
     if lease.service.backend == Backend::Mock {
         return Ok(mock(lease, alias, payload["stream"] == true));
     }
-    let url = format!(
-        "http://127.0.0.1:{}/v1/chat/completions",
-        lease.service.port
-    );
+    let url = format!("http://127.0.0.1:{}{path}", lease.service.port);
     payload["model"] = Value::String(lease.service.model.clone());
     forward(lease, app.client.post(url).json(&payload)).await
 }

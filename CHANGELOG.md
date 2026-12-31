@@ -4,6 +4,10 @@
 
 ### Added
 
+- Protocol-aware Embeddings and stateless Responses routing, dashboard tests and OpenAPI examples.
+- ComfyUI render leases, authenticated WebSocket progress, durable status and MP4 retrieval.
+- Optional Wan 2.2, Thai narration and multilingual E5 examples with pinned model downloads.
+
 - Loopback model discovery and streaming Chat Completions proxy with independent client and administrator credentials.
 - Persistent versioned service registry, local launch profiles and an embedded administrative console.
 - Shared simulated slots, priority aging, lease-based concurrency, readiness checks and idle shutdown.

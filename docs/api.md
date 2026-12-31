@@ -11,6 +11,8 @@ administrator token is never accepted as an inference token.
 | --- | --- | --- |
 | GET | `/v1/models` | Lists enabled aliases, including cold services. |
 | POST | `/v1/chat/completions` | Resolves the alias, waits for a lease, forwards JSON and streams the response. |
+| POST | `/v1/responses` | Stateless JSON or SSE for a `chat_responses` alias. |
+| POST | `/v1/embeddings` | JSON input for an `embeddings` alias. |
 
 Targeted subset of the [OpenAI Chat interface](https://developers.openai.com/api/reference/resources/chat).
 Send a string model, nonempty messages array and optional Boolean stream field.
@@ -23,7 +25,35 @@ and refuses redirects. It never follows client-selected URLs or copies client
 authorization headers. There are no synthetic keepalives or gateway retries.
 Adjust client timeouts for cold starts. A client SDK may retry independently.
 
-Dedicated Responses, file upload, embeddings and ComfyUI adapters remain future work. Disable client-side retries when testing non-idempotent work.
+Responses accepts string or array input. The gateway sets `store: false` and rejects
+stored, background and previous-ID requests. Send conversation history each time.
+Embeddings accepts a string or nonempty array. Each engine determines supported
+input types, dimensions and encodings. An alias on the wrong endpoint returns
+404 before admission. File upload is outside this subset. Disable client-side
+retries when testing non-idempotent work.
+
+### ComfyUI
+
+Prefix the following paths with `/comfy/{service}`. All use inference bearer
+auth, including the WebSocket handshake. History and downloads require the
+service to be enabled. They consume no GPU slots.
+
+| Method | Route | Behavior |
+| --- | --- | --- |
+| GET | `/workflow` | Return a valid request containing the approved graph. |
+| POST | `/prompt` | Submit the edited graph and receive a gateway-generated ComfyUI prompt ID. |
+| GET | `/queue` | Running IDs in redacted tuples. The dedicated engine has no pending queue. `gateway_waiting` counts requests awaiting admission. |
+| GET | `/history` | Return the last 50 jobs keyed by prompt ID. |
+| GET | `/history/{id}` | Return one job, or an empty object for unknown IDs. |
+| POST | `/interrupt` | Send a scoped interrupt for a running `prompt_id`. Check history for the outcome. |
+| GET | `/view?filename={id}.mp4` | Retrieve the archived H.264 MP4, up to 32 MiB per file. |
+| WS | `/ws` | Receive service-wide `progress` and terminal `executing` events keyed by `data.prompt_id`. |
+
+A running entry may have a `progress` object with `value` and `max`. Terminal
+states are `success`, `error`, `narration_error`, `rejected`, `interrupted` or
+`missing_output`. Only success sets `status.completed`. After connection loss
+consult history before submitting again. See the [graph contract](video.md).
+
 
 ## API descriptions
 
@@ -51,6 +81,7 @@ returns 409. Changing unrelated cold definitions is allowed.
 | --- | --- |
 | id, name | Unique ID up to 48 ASCII letters, digits, underscores or hyphens. Display name up to 96 bytes. |
 | enabled, aliases, model | For chat, enabled flag, 1–16 globally unique aliases, upstream model identifier. Aliases are case-sensitive. |
+| protocol | Defaults to `chat`. Choose `chat_responses`, `embeddings` or `comfy` for a live engine. ComfyUI requires empty aliases and model, and concurrency 1. |
 | backend, port | mock uses 0, http uses a trusted loopback port, process must match a local profile. HTTP ports must be at least 1024. |
 | readiness | Absolute local HTTP path such as /health. No full URLs or traversal. |
 | slots, concurrency | Integer reservations up to daemon capacity, 1–128 active requests per service. |

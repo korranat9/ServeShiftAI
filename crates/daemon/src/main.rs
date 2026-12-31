@@ -1,6 +1,7 @@
 mod api;
 mod chat;
 mod cli;
+mod comfy;
 mod custom;
 mod schema;
 
@@ -74,7 +75,13 @@ async fn main() -> Result<()> {
         client.clone(),
     )?;
     scheduler.monitor();
-    let router = api::routes(scheduler.clone(), client, admin, user);
+    let router = api::routes(
+        scheduler.clone(),
+        client,
+        admin,
+        user,
+        registry::jobs::Jobs::open(&args.db)?,
+    );
     eprintln!("ServeShiftAI listening on http://127.0.0.1:{}", args.port);
     let closing = scheduler.clone();
     axum::serve(listener, router)

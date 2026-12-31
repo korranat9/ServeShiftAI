@@ -226,6 +226,41 @@ const { chromium } = require("playwright-core"),
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    await page.click("#add");
+    await page.fill("[name=id]", "wan");
+    await page.fill("[name=name]", "Video server");
+    await page.selectOption("#interface", "comfy");
+    assert.equal(await page.inputValue("[name=backend]"), "http");
+    assert.equal(
+      await page.inputValue("[name=readiness]"),
+      "/api/system_stats",
+    );
+    await page.click("#save");
+    await page.getByRole("button", { name: "Video", exact: true }).click();
+    await page.fill("#narration", "sample");
+    await page.selectOption("#frames", "97");
+    await page.selectOption("#resolution", "768");
+    const workflow = JSON.parse(await page.inputValue("#payload")).prompt;
+    assert.equal(workflow["10"].inputs.text, "sample");
+    assert.equal(workflow["10"].inputs.frames, 97);
+    assert.equal(workflow["6"].inputs.length, 97);
+    assert.equal(workflow["6"].inputs.width, 768);
+    await page.fill("#gatewayKey", process.env.TEST_API);
+    await page.click("#authorize");
+    await page.waitForSelector("#renders");
+    assert.equal(await page.inputValue("#narration"), "sample");
+    await page.waitForFunction(
+      () =>
+        document.getElementById("renderNote").textContent === "No renders yet.",
+    );
+    assert(
+      await page.evaluate(
+        () =>
+          document.querySelector(".apiBody").scrollWidth <=
+          document.querySelector(".apiBody").clientWidth,
+      ),
+    );
+    await page.click("#exitApi");
     await page.click("#lock");
     await page.waitForSelector("#login");
     await page.waitForSelector("html[data-theme=dark]");

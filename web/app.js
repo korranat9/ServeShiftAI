@@ -240,7 +240,13 @@ function render(s) {
             actions.append(control("stop", "Pause"));
         } else {
           actions.append(button("API", () => exploreService(spec)));
-          if (spec.enabled && spec.aliases.length)
+          if (spec.enabled && spec.protocol === "comfy")
+            actions.append(button("Video", () => exploreService(spec, true)));
+          if (
+            spec.enabled &&
+            spec.aliases.length &&
+            spec.protocol !== "embeddings"
+          )
             actions.append(button("Chat", () => openChat(spec.aliases[0])));
           if (!state.pinned)
             actions.append(
@@ -276,7 +282,9 @@ function render(s) {
                 "/ · " +
                 spec.operations.length +
                 " routes"
-              : spec.aliases.join(", "),
+              : spec.protocol === "comfy"
+                ? "Wan 2.2 · Thai narration"
+                : spec.aliases.join(", "),
         );
         if (!spec.idle)
           info.append(
@@ -287,7 +295,13 @@ function render(s) {
                     " /services/" +
                     spec.id +
                     spec.operations[0].path
-                : "POST /v1/chat/completions",
+                : spec.protocol === "comfy"
+                  ? "POST /comfy/" + spec.id + "/prompt"
+                  : spec.protocol === "embeddings"
+                    ? "POST /v1/embeddings"
+                    : spec.protocol === "chat_responses"
+                      ? "POST /v1/chat/completions · /v1/responses"
+                      : "POST /v1/chat/completions",
               "routeHint",
             ),
           );
@@ -464,7 +478,7 @@ function openForm(service) {
     ? "idle"
     : service?.operations.length
       ? "custom"
-      : "chat";
+      : (service?.protocol ?? "chat");
   displayRoutes(service?.operations || []);
   const r = service?.resources || {};
   for (const [id, key, max] of [
@@ -559,6 +573,13 @@ form.onsubmit = (e) => {
     else spec[el.name] = el.value.trim();
   }
   const custom = $("interface").value === "custom";
+  spec.protocol =
+    custom || $("interface").value === "idle" ? "chat" : $("interface").value;
+  if (spec.protocol === "comfy") {
+    spec.aliases = [];
+    spec.model = "";
+    spec.concurrency = 1;
+  }
   spec.operations = custom ? selected("routes").map((i) => routes[i]) : [];
   if (custom) {
     spec.aliases = [];
@@ -752,6 +773,12 @@ function interfaceChanged(reset) {
   const idle = $("interface").value === "idle";
   if (reset) {
     field("enabled").checked = !idle;
+    if ($("interface").value === "comfy") {
+      field("readiness").value = "/api/system_stats";
+      field("concurrency").value = 1;
+      field("startup_ms").value = 120000;
+    } else if (field("readiness").value === "/api/system_stats")
+      field("readiness").value = "/health";
     if (idle) {
       $("exclusive").checked = true;
       $("count").value = Math.min(1, Number($("count").max));
@@ -775,7 +802,13 @@ function interfaceChanged(reset) {
   backend.querySelector('[value="http"]').disabled = idle;
   backend.querySelector('[value="process"]').disabled =
     !$("profile").options.length;
-  if (backend.selectedOptions[0]?.disabled) backend.value = "mock";
+  const native = ["comfy", "chat_responses", "embeddings"].includes(
+    $("interface").value,
+  );
+  backend.querySelector('[value="mock"]').disabled = native;
+  if (backend.selectedOptions[0]?.disabled)
+    backend.value = native ? "http" : "mock";
+  field("concurrency").readOnly = $("interface").value === "comfy";
   controller();
   apiFields();
 }
@@ -783,8 +816,11 @@ function apiFields() {
   const custom = $("interface").value === "custom";
   $("custom").hidden = !custom;
   for (const k of ["aliases", "model"])
-    field(k).disabled = field(k).parentElement.hidden =
-      $("interface").value !== "chat";
+    field(k).disabled = field(k).parentElement.hidden = [
+      "idle",
+      "custom",
+      "comfy",
+    ].includes($("interface").value);
   $("prefix").textContent = "/services/" + (field("id").value || "{service}");
 }
 function gpuFields() {

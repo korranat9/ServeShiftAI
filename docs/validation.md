@@ -109,3 +109,16 @@ Check independent upstream Bearer, Basic and header API keys against the local
 fixture. Validate the downloaded descriptions with an OpenAPI 3.0 validator.
 Verify that copied cURL contains credential placeholders, and close and reopen
 the API dialog to check that credentials are cleared.
+
+## Protocol and render checks
+
+The default fixture verifies endpoint selection before launch, model mapping,
+credential isolation, graph validation, scoped interruption, cold retrieval
+and restart persistence. On Linux an isolated test kills its own gateway
+during a synthetic render and verifies that the managed child exits and the
+ticket becomes interrupted without a second launch. The optional browser
+check also verifies that editing resolution and frame count updates the
+graph, authorization preserves drafts, and history fits a narrow screen.
+
+The [video exercise](video.md) describes opt-in hardware checks, timing,
+audio and video verification and the limits of the supported workflow.

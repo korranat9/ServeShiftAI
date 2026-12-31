@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/app.js"></script>
     <script defer src="/explorer.js"></script>
+    <script defer src="/video.js"></script>
   </head>
   <body>
     <header>
@@ -191,7 +192,72 @@
             <small id="upNote"></small>
           </div>
         </div>
+        <section id="renders" hidden>
+          <h3>Recent renders</h3>
+          <small id="renderNote" role="status"></small>
+          <div id="renderList"></div>
+          <video id="clip" hidden controls playsinline></video>
+          <a id="downloadClip" hidden>Download MP4</a>
+        </section>
         <form id="apiForm">
+          <div id="studio" hidden>
+            <label
+              >Scene description<textarea
+                id="scene"
+                rows="3"
+                maxlength="2000"
+              ></textarea>
+            </label>
+            <label
+              >Thai narration · optional<textarea
+                id="narration"
+                rows="2"
+                maxlength="120"
+                placeholder="Enter a short sentence in Thai"
+              ></textarea>
+            </label>
+            <small
+              >Speech is centered in the clip. If it runs long, shorten the
+              sentence or increase the duration.</small
+            >
+            <div class="renderChoices">
+              <label
+                >Voice<select id="voice">
+                  <option value="female">Female</option>
+                  <option value="male">Male</option>
+                </select></label
+              >
+              <label
+                >Resolution<select id="resolution">
+                  <option value="416">416 × 256</option>
+                  <option value="640">640 × 352</option>
+                  <option value="768">768 × 448</option>
+                </select></label
+              >
+              <label
+                >Length at 24 fps<select id="frames">
+                  <option value="49">2.04 s</option>
+                  <option value="81">3.38 s</option>
+                  <option value="97">4.04 s</option>
+                  <option value="121">5.04 s</option>
+                </select></label
+              >
+              <label
+                >Steps<input id="steps" type="number" min="4" max="40"
+              /></label>
+              <label
+                >Seed<input
+                  id="seed"
+                  type="number"
+                  min="0"
+                  max="9007199254740991"
+              /></label>
+            </div>
+            <details>
+              <summary>ComfyUI API graph</summary>
+              <pre id="graph"></pre>
+            </details>
+          </div>
           <div id="parameters"></div>
           <label id="bodyLabel"
             >Request body · application/json<textarea
@@ -276,6 +342,11 @@
             <label class="wide"
               >Interface<select id="interface">
                 <option value="chat">Chat completions</option>
+                <option value="chat_responses">
+                  Chat + Responses (stateless)
+                </option>
+                <option value="embeddings">Embeddings</option>
+                <option value="comfy">ComfyUI · Wan video</option>
                 <option value="idle">Idle workload</option>
                 <option value="custom">Custom API · OpenAPI / Swagger</option>
               </select></label

@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use registry::{Backend, Service, contract_input::Auth};
+use registry::{Backend, Protocol, Service, contract_input::Auth};
 use serde_json::{Value, json};
 
 pub async fn published(State(app): State<App>) -> Json<Value> {
@@ -36,7 +36,11 @@ fn describe(services: &[Service]) -> Value {
             "description":"Inference token. Use a separate credential for the upstream."}}},
         "security":[{"Gateway":[]}]
     });
-    let aliases: Vec<_> = services.iter().flat_map(|s| &s.aliases).collect();
+    let aliases: Vec<_> = services
+        .iter()
+        .filter(|s| matches!(s.protocol, Protocol::Chat | Protocol::ChatResponses))
+        .flat_map(|s| &s.aliases)
+        .collect();
     if let Some(first) = aliases.first() {
         doc["paths"]["/v1/models"] = json!({"get":{"summary":"List enabled model aliases","responses":{"200":{"description":"Model list"}}}});
         doc["paths"]["/v1/chat/completions"] = json!({"post":{
@@ -49,7 +53,81 @@ fn describe(services: &[Service]) -> Value {
             "responses":{"200":{"description":"Chat completion or event stream","content":{"application/json":{},"text/event-stream":{}}}}
         }});
     }
+    for (protocol, path, example, summary) in [
+        (
+            Protocol::ChatResponses,
+            "/v1/responses",
+            json!({"input":"Hello!","store":false,"stream":false}),
+            "Create a stateless response",
+        ),
+        (
+            Protocol::Embeddings,
+            "/v1/embeddings",
+            json!({"input":["query: quiet river"],"encoding_format":"float"}),
+            "Create embeddings",
+        ),
+    ] {
+        let aliases: Vec<_> = services
+            .iter()
+            .filter(|s| s.protocol == protocol)
+            .flat_map(|s| &s.aliases)
+            .collect();
+        if let Some(model) = aliases.first() {
+            let mut body = example;
+            body["model"] = json!(model);
+            let mut schema = json!({"type":"object","required":["model","input"],"properties":{"model":{"type":"string","enum":aliases},"input":{"oneOf":[{"type":"string"},{"type":"array","items":{}}]}}});
+            let mut content = json!({"application/json":{}});
+            if protocol == Protocol::ChatResponses {
+                schema["properties"]["stream"] = json!({"type":"boolean","default":false});
+                schema["properties"]["store"] = json!({"type":"boolean","enum":[false]});
+                content["text/event-stream"] = json!({});
+            } else {
+                schema["properties"]["encoding_format"] =
+                    json!({"type":"string","enum":["float","base64"]});
+            }
+            doc["paths"][path] = json!({"post":{"summary":summary,"requestBody":{"required":true,"content":{"application/json":{"schema":schema,"example":body}}},"responses":{"200":{"description":"Engine response","content":content}}}});
+            doc["paths"]["/v1/models"] = json!({"get":{"summary":"List enabled model aliases","responses":{"200":{"description":"Model list"}}}});
+        }
+    }
     for s in services {
+        if s.protocol == Protocol::Comfy {
+            let base = format!("/comfy/{}", s.id);
+            for (path, summary, example, status) in [
+                (
+                    "prompt",
+                    "Submit the approved Wan graph",
+                    json!({"prompt":crate::comfy::template()}),
+                    "200",
+                ),
+                (
+                    "interrupt",
+                    "Interrupt a running render",
+                    json!({"prompt_id":"replace-with-job-id"}),
+                    "202",
+                ),
+            ] {
+                doc["paths"][format!("{base}/{path}")] = json!({"post":{"summary":summary,"tags":[s.id],"requestBody":{"required":true,"content":{"application/json":{"example":example}}},"responses":{(status):{"description":"Accepted"}}}});
+            }
+            for (path, summary) in [
+                ("workflow", "Get the approved graph"),
+                ("queue", "Get active IDs and admission backlog"),
+                ("history", "List recent renders"),
+                ("history/{id}", "Get render status"),
+                ("view", "Download a completed MP4"),
+            ] {
+                let mut get = json!({"summary":summary,"tags":[s.id],"responses":{"200":{"description":"Success"}}});
+                if path == "history/{id}" {
+                    get["parameters"] = json!([{"in":"path","name":"id","required":true,"schema":{"type":"string"}}])
+                }
+                if path == "view" {
+                    get["parameters"] = json!([{"in":"query","name":"filename","required":true,"schema":{"type":"string"}}]);
+                    get["responses"]["200"]["content"] =
+                        json!({"video/mp4":{"schema":{"type":"string","format":"binary"}}});
+                }
+                doc["paths"][format!("{base}/{path}")] = json!({"get":get});
+            }
+        }
+
         for op in &s.operations {
             let path = format!("/services/{}{}", s.id, op.path);
             let mut params = vec![];

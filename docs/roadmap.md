@@ -25,10 +25,11 @@ See the [two-card exercise](basalt.md) and [worker ownership limits](adr/0004-id
 ## Phase 3 · Protocols and asynchronous work
 
 - [x] Expose a service API explorer with gateway authorization, supported upstream credentials, request examples, streamed previews and OpenAPI 3.0.3 export.
-
 - [x] Import a bounded OpenAPI and Swagger subset, preview examples, publish selected mock routes or forward synchronous HTTP requests to trusted loopback services.
-- [ ] Verify native adapters for embeddings, Responses, ComfyUI queues, WebSockets, speech and detection with real backends.
-- [ ] Preserve job IDs across disconnects, status checks, crash recovery and output retrieval.
+- [x] Verify Embeddings, stateless Responses, ComfyUI tickets, WebSocket progress and Thai video narration on real engines. See the [two-card video exercise](video.md).
+- [ ] Add standalone speech and detection endpoints and verify them with real backends.
+- [x] Retain render IDs and completed MP4s across disconnects and restarts. Mark unfinished jobs interrupted on recovery.
+- [ ] Evaluate broader workflow compatibility and bounded archive retention.
 
 ## Phase 4 · Distribution
 

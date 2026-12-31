@@ -20,4 +20,4 @@ Opt-in live admission combines stable device identities, per-device memory and m
 
 An explicitly enabled [idle worker](idle.md) can use spare capacity. It declares whether it may yield. The scheduler checks release and applies a grace period before resuming. Wallets, mining logic, profitability decisions and marketplace commitments stay outside the product.
 
-Later adapters may support embeddings, Responses, speech, detection, reranking and ComfyUI. Asynchronous work needs durable job tracking beyond an HTTP response. The gateway should preserve each protocol's semantics, including WebSockets and result retrieval where required.
+Native routes include Embeddings, stateless Responses and a bounded ComfyUI workflow. A render retains its reservation through MP4 archival. General speech, detection and reranking adapters remain future work.

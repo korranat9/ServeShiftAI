@@ -4,7 +4,7 @@
 
 ServeShiftAI is a self-hosted Rust gateway for workstations and home servers. A client asks for a model by name. The gateway finds its service, waits for capacity, starts the service when needed and forwards the request when the backend is ready. Requests sharing a cold service share one startup.
 
-> Phase 2 development preview. Simulation is the default. Opt-in live admission uses CPU, RAM and per-GPU measurements. Reservations cannot enforce hardware isolation.
+> Phase 3 development preview. Simulation is the default. Opt-in live admission uses CPU, RAM and per-GPU measurements. Reservations cannot enforce hardware isolation.
 
 ## Why this exists
 
@@ -39,6 +39,8 @@ controlled test child. Start without `--demo` for an empty new registry.
 | Available in this preview | Boundary |
 | --- | --- |
 | Model discovery and Chat Completions | OpenAI-compatible subset including SSE. No hosted API key required. |
+| Responses and Embeddings | Stateless JSON or SSE responses, and model-specific embedding formats. |
+| ComfyUI video | Edit a Wan scene, add optional Thai narration, watch progress and retrieve a finished MP4. |
 | Dashboard and CLI | Start, stop, probe, drain, return to auto, edit the registry and watch host resources. |
 | Custom APIs | Import OpenAPI or Swagger, select paths or add a route manually. Mock JSON or forward to a trusted local backend. |
 | Shared scheduling | CPU, RAM and atomic per-device VRAM budgets, priority aging, bounded queues and idle release. |
@@ -49,6 +51,8 @@ controlled test child. Start without `--demo` for an empty new registry.
 The [Basalt and Muse Glimmer walkthrough](docs/basalt.md) covers a real 30B model split across two 16 GB NVIDIA cards, optional CUDA background work and measured handoff times. Idle work is off by default. A worker can yield only when its operator allows interruption. The scheduler waits for process exit and a new memory sample before admitting a replacement.
 
 Open **API** beside an AI service to see its full URL, authorize with a client token, run an example request or copy cURL. The [API explorer guide](docs/explorer.md) explains separate upstream credentials and downloadable OpenAPI descriptions.
+
+The [multimedia walkthrough](docs/video.md) adds Wan 2.2, MakHamTTS and multilingual E5. Choose **Video** for the guided editor. You can close the tab, let the render finish and return to **Recent renders** after the chat model has reclaimed both GPUs.
 
 ## Project map
 

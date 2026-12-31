@@ -20,30 +20,61 @@ const chatTemplate = (model) => ({
   stream: false,
   max_tokens: 256,
 });
-function exploreService(spec) {
+function exploreService(spec, video = false) {
   selectedService = spec;
   $("apiTitle").textContent = spec.name + " · API";
-  operations = spec.operations.length
-    ? spec.operations.map((o) => ({
-        ...o,
-        path: "/services/" + spec.id + o.path,
-      }))
-    : [
-        ...spec.aliases.map((alias) => ({
-          method: "POST",
-          path: "/v1/chat/completions",
-          input: {
-            summary: "Chat completions · " + alias,
-            body: chatTemplate(alias),
-          },
-          alias,
-        })),
-        {
-          method: "GET",
-          path: "/v1/models",
-          input: { summary: "List all enabled model aliases" },
-        },
-      ];
+  operations =
+    spec.protocol === "comfy"
+      ? videoOperations(spec.id)
+      : spec.operations.length
+        ? spec.operations.map((o) => ({
+            ...o,
+            path: "/services/" + spec.id + o.path,
+          }))
+        : [
+            ...spec.aliases.flatMap((alias) => {
+              const operation = (endpoint, summary, body) => ({
+                method: "POST",
+                path: "/v1/" + endpoint,
+                input: { summary: summary + " · " + alias, body },
+                alias,
+              });
+              if (spec.protocol === "embeddings")
+                return [
+                  operation("embeddings", "Create embeddings", {
+                    model: alias,
+                    input: [
+                      "query: morning on the river",
+                      "passage: a quiet river at dawn",
+                    ],
+                    encoding_format: "float",
+                  }),
+                ];
+              const list = [
+                operation(
+                  "chat/completions",
+                  "Chat completions",
+                  chatTemplate(alias),
+                ),
+              ];
+              if (spec.protocol === "chat_responses")
+                list.push(
+                  operation("responses", "Stateless response", {
+                    model: alias,
+                    input: "What is 17 times 19? Reply with the number only.",
+                    store: false,
+                    stream: false,
+                    max_output_tokens: 256,
+                  }),
+                );
+              return list;
+            }),
+            {
+              method: "GET",
+              path: "/v1/models",
+              input: { summary: "List all enabled model aliases" },
+            },
+          ];
   $("operation").replaceChildren(
     ...operations.map(
       (o, i) =>
@@ -53,6 +84,7 @@ function exploreService(spec) {
         ),
     ),
   );
+  if (spec.protocol === "comfy" && !video) $("operation").value = "1";
   $("apiHint").textContent = !spec.enabled
     ? "Disabled. Enable this service to send requests."
     : spec.backend === "mock"
@@ -64,6 +96,7 @@ function exploreService(spec) {
   apiDialog.querySelector(".apiBody").scrollTop = 0;
 }
 function resetAuthorization() {
+  closeVideo();
   authController?.abort();
   runController?.abort();
   accessKey = "";
@@ -98,6 +131,9 @@ $("authorizeForm").onsubmit = async (e) => {
     if (controller.signal.aborted) return;
     if (!res.ok) throw Error();
     accessKey = key;
+    if (selectedService.protocol === "comfy") {
+      openVideo();
+    }
     $("authorizeForm").hidden = true;
     $("authorized").hidden = false;
     $("authNote").textContent =
@@ -120,7 +156,10 @@ apiDialog.onclose = () => {
       "";
   $("parameters").replaceChildren();
 };
-$("forget").onclick = resetAuthorization;
+$("forget").onclick = () => {
+  resetAuthorization();
+  renderOperation();
+};
 function renderOperation() {
   const op = (currentOperation = operations[Number($("operation").value)]);
   $("verb").textContent = op.method;
@@ -166,7 +205,10 @@ function renderOperation() {
   for (const q of input.query || [])
     parameter(q.name, "query", q.required, q.example);
   $("payload").value = JSON.stringify(input.body ?? {}, null, 2);
-  $("bodyLabel").hidden = !verbHasBody(op.method);
+  $("bodyLabel").hidden = !!op.studio || !verbHasBody(op.method);
+  $("studio").hidden = !op.studio;
+  $("execute").textContent = op.studio ? "Generate video" : "Try it out";
+  if (op.studio) setupStudio();
   $("responseExample").hidden = op.example === undefined;
   $("exampleText").textContent = JSON.stringify(op.example ?? null, null, 2);
   $("apiError").textContent =
@@ -326,6 +368,11 @@ $("apiForm").onsubmit = async (event) => {
     });
     const type = res.headers.get("content-type")?.split(";")[0] || "";
     code = "HTTP " + res.status + " · " + type;
+    if (type === "video/mp4" && res.ok) {
+      await showClip(res, request.signal);
+      $("responseBody").textContent = "Video loaded in Recent renders.";
+      return;
+    }
     const reader = res.body?.getReader();
     const decoder = new TextDecoder();
     let raw = "";
@@ -342,6 +389,10 @@ $("apiForm").onsubmit = async (event) => {
         if (type === "text/event-stream") $("responseBody").textContent = raw;
       }
     raw += decoder.decode();
+    if (res.ok && currentOperation.studio && !request.signal.aborted) {
+      refreshRenders();
+      $("renders").scrollIntoView({ block: "nearest" });
+    }
     if (type === "application/json")
       try {
         raw = JSON.stringify(JSON.parse(raw), null, 2);

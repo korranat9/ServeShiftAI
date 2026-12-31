@@ -13,6 +13,9 @@ use subtle::ConstantTimeEq;
 
 #[derive(Clone)]
 pub struct App {
+    pub progress: crate::comfy::Progress,
+    pub jobs: registry::jobs::Jobs,
+    pub events: tokio::sync::broadcast::Sender<(String, Value)>,
     pub scheduler: Scheduler,
     pub client: reqwest::Client,
 }
@@ -95,8 +98,10 @@ pub fn routes(
     client: reqwest::Client,
     admin: String,
     user: String,
+    jobs: registry::jobs::Jobs,
 ) -> Router {
     let inference = Router::new()
+        .merge(crate::comfy::routes())
         .route("/v1/models", get(models))
         .route("/openapi.json", get(crate::schema::published))
         .route(
@@ -105,6 +110,8 @@ pub fn routes(
         )
         .route("/services/{id}/", axum::routing::any(crate::custom::handle))
         .route("/v1/chat/completions", post(crate::chat::handle))
+        .route("/v1/responses", post(crate::chat::handle))
+        .route("/v1/embeddings", post(crate::chat::handle))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .route_layer(middleware::from_fn_with_state(user, authenticate));
     let control = Router::new()
@@ -121,14 +128,15 @@ pub fn routes(
     Router::new().merge(inference).merge(control)
         .route("/health",get(||async{Json(json!({"ok":true}))}))
         .route("/",get(||async{Html(include_str!("../../../web/index.html"))}))
+        .route("/video.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],concat!("const wanGraph=",include_str!("../../../examples/video/wan.json"),";",include_str!("../../../web/video.js")))}))
         .route("/explorer.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/explorer.js"))}))
         .route("/app.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../../../web/app.js"))}))
         .route("/style.css",get(||async{([(header::CONTENT_TYPE,"text/css")],include_str!("../../../web/style.css"))}))
         .layer(middleware::map_response(|mut res:Response|async move{
             let h=res.headers_mut();
             h.insert(header::CACHE_CONTROL,header::HeaderValue::from_static("no-store"));
-            h.insert(header::CONTENT_SECURITY_POLICY,header::HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'"));
+            h.insert(header::CONTENT_SECURITY_POLICY,header::HeaderValue::from_static("default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'"));
             h.insert(header::X_CONTENT_TYPE_OPTIONS,header::HeaderValue::from_static("nosniff"));
             res
-        })).with_state(App{scheduler,client})
+        })).with_state(App{scheduler,client,jobs,progress:Default::default(),events:tokio::sync::broadcast::channel(128).0})
 }

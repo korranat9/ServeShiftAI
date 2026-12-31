@@ -25,3 +25,10 @@ The [API explorer](docs/explorer.md) keeps credentials in memory. An approved
 custom route may send a separately provided upstream credential. A malicious
 or misconfigured upstream can echo data. Protect local services, avoid secrets
 in request examples and do not share responses without review.
+
+Use a dedicated ComfyUI profile with only the reviewed custom node. The
+inference token grants access to the entire render history of enabled video
+services, including downloads and interruption. A reused service ID exposes
+its previous history. Keep the SQLite file private. The database retains
+completed MP4s without automatic expiry. Engines may keep their own copies
+of prompts, logs and media. Protect those directories and backups as well.

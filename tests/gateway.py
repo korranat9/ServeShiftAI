@@ -95,6 +95,70 @@ class Gateway(unittest.TestCase):
         return subprocess.check_output(
             [str(BINARY), "--port", str(self.port), *args], env=env, text=True, timeout=8)
 
+    def test_protocol_admission_and_model_mapping(self):
+        self.spec.update(protocol="embeddings")
+        self.assertEqual(self.save(), 200)
+        data = {"model": "demo-chat", "input": ["query: test"]}
+        self.assertEqual(self.chat()[0], 404)
+        self.assertEqual(self.call("/v1/responses", API, "POST", data)[0], 404)
+        self.assertEqual(self.status()["reserved"], 0)
+        paths = self.call("/openapi.json")[1]["paths"]
+        self.assertIn("/v1/embeddings", paths)
+        self.assertNotIn("/v1/chat/completions", paths)
+        code, value = self.call("/v1/embeddings", API, "POST", data)
+        self.assertEqual(code, 200)
+        self.assertEqual(value["seen"]["model"], self.spec["model"])
+        self.assertFalse(value["auth"])
+
+    def test_stateless_responses(self):
+        self.spec.update(protocol="chat_responses")
+        self.assertEqual(self.save(), 200)
+        data = {"model": "demo-fast", "input": "test"}
+        for key in ("background", "store", "previous_response_id"):
+            self.assertEqual(self.call("/v1/responses", API, "POST", {**data, key: True})[0], 400)
+        self.assertEqual(self.status()["reserved"], 0)
+        code, value = self.call("/v1/responses", API, "POST", data)
+        self.assertEqual(code, 200)
+        self.assertIs(value["seen"]["store"], False)
+        self.assertFalse(value["auth"])
+        self.assertEqual(self.chat()[0], 200)
+
+    def test_render_survives_disconnect_drain_and_reload(self):
+        self.spec.update(protocol="comfy", aliases=[], model="", concurrency=1, idle_ms=10)
+        self.assertEqual(self.save(), 200)
+        root = "/comfy/demo/"
+        body = self.call(root + "workflow")[1]
+        self.assertEqual(self.call(root + "prompt", ADMIN, "POST", body)[0], 401)
+        self.assertEqual(self.call(root + "ws", ADMIN)[0], 401)
+        self.assertEqual(self.call(root + "prompt", API, "POST", {"prompt": {}})[0], 422)
+        self.assertEqual(self.status()["reserved"], 0)
+        code, ticket = self.call(root + "prompt", API, "POST", body)
+        self.assertEqual(code, 200)
+        key = ticket["prompt_id"]
+        self.assertEqual(self.call("/admin/services/demo/drain", ADMIN, "POST")[0], 409)
+        self.assertEqual(self.call(root + "history")[1][key]["status"]["status_str"], "running")
+        queue = self.call(root + "queue")[1]
+        self.assertEqual(queue["queue_running"][0][1], key)
+        self.assertNotIn("inputs", str(queue))
+        self.assertEqual(self.call(root + "interrupt", API, "POST", {"prompt_id": "other"})[0], 404)
+        wait(lambda: self.status()["reserved"] == 0)
+        self.stop()
+        self.start()
+        record = self.call(root + "history/" + key)[1][key]
+        self.assertTrue(record["status"]["completed"])
+        self.assertNotIn("inputs", str(record))
+        url = root + "view?filename=" + key + ".mp4"
+        self.assertEqual(self.call(url, ADMIN)[0], 401)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("GET", url, headers={"Authorization": "Bearer " + API})
+        self.assertEqual(conn.getresponse().read(), b"testftypfixture")
+        conn.close()
+        self.assertEqual(self.status()["reserved"], 0)
+        key = self.call(root + "prompt", API, "POST", body)[1]["prompt_id"]
+        self.assertEqual(self.call(root + "interrupt", API, "POST", {"prompt_id": key})[0], 202)
+        wait(lambda: self.status()["reserved"] == 0)
+        self.assertEqual(self.call(root + "history")[1][key]["status"]["status_str"], "error")
+
     def test_admin_cli_and_telemetry(self):
         wait(lambda: self.status()["host"] is not None)
         status = json.loads(self.cli("status"))
@@ -309,6 +373,25 @@ class Gateway(unittest.TestCase):
         self.start()
         self.assertEqual(self.chat()[0], 200)
         self.assertEqual(self.status()["services"][0]["starts"], 1)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux parent-death signal")
+    def test_abrupt_exit_marks_unfinished_render_without_replay(self):
+        self.spec.update(protocol="comfy", aliases=[], model="", concurrency=1)
+        self.assertEqual(self.save(), 200)
+        root = "/comfy/demo/"
+        body = self.call(root + "workflow")[1]
+        key = self.call(root + "prompt", API, "POST", body)[1]["prompt_id"]
+        self.daemon.kill()
+        self.daemon.wait(timeout=5)
+
+        def released():
+            with socket.socket() as probe:
+                return probe.connect_ex(("127.0.0.1", self.upstream)) != 0
+
+        wait(released)
+        self.start()
+        self.assertEqual(self.call(root + "history")[1][key]["status"]["status_str"], "interrupted")
+        self.assertEqual(self.status()["services"][0]["starts"], 0)
 
     def test_idle_paused_across_restart(self):
         catalog = self.status()["catalog"]
