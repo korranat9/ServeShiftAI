@@ -145,6 +145,15 @@ pub fn validate(catalog: &Catalog, profiles: &Profiles, capacity: u16, listen: u
                 "native protocols require a live engine"
             );
         }
+        if s.id.starts_with("pearl-gpu-") && profiles.contains_key(&s.id) {
+            ensure!(
+                s.backend == Backend::Process
+                    && s.idle.as_ref().is_some_and(|p| p.preemptible)
+                    && s.resources.gpu_count == 1
+                    && s.resources.gpu_ids.len() == 1,
+                "Pearl workers must yield and use one fixed GPU"
+            );
+        }
         if let Some(policy) = &s.idle {
             ensure!(
                 s.aliases.is_empty()

@@ -8,7 +8,7 @@ and stop that worker. A paused worker stays paused after restart.
 
 A real task needs a trusted local process profile with port zero. It must
 remain in the foreground, keep standard input open, obey CUDA_VISIBLE_DEVICES,
-own the CUDA contexts directly and handle SIGTERM. Use the console to set
+own the CUDA contexts directly and handle SIGTERM. The [Pearl supervisor](../examples/pearl/README.md) is a Linux-specific exception for Docker-managed CUDA processes. Use the console to set
 **Resources → Use detected hardware**, set conservative ceilings and save
 while no reservations exist. Under **Idle workloads** choose the profile,
 reserve entire devices and set realistic CPU, RAM and per-card memory.

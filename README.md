@@ -63,6 +63,7 @@ The [multimedia walkthrough](docs/video.md) adds Wan 2.2, standalone MakHamTTS s
 
 ## Project map
 
+- [Idle mining](examples/pearl/README.md) describes optional, interruptible Pearl workers on Linux.
 - [Idle workloads](docs/idle.md) covers grace periods, retry policy and manual pause.
 - [Hardware example](docs/basalt.md) includes setup, test commands and measurement limits.
 - [Operator guide](docs/operator.md) covers Dashboard controls, CLI examples and resource planning.

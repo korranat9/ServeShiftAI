@@ -882,6 +882,29 @@ class Gateway(unittest.TestCase):
         self.assertEqual(self.call(root + "history")[1][key]["status"]["status_str"], "interrupted")
         self.assertEqual(self.status()["services"][0]["starts"], 0)
 
+    def test_pearl_is_interruptible_and_bound_to_one_gpu(self):
+        self.stop()
+        worker = "pearl-gpu-0"
+        path = self.folder / "profiles.json"
+        profiles = json.loads(path.read_text())
+        profiles[worker] = {"executable": sys.executable, "args": ["-V"], "port": 0}
+        path.write_text(json.dumps(profiles))
+        self.start()
+        catalog = self.status()["catalog"]
+        catalog["budget"].update(live=True, gpus={"gpu-a": 8192, "gpu-b": 8192})
+        service = catalog["services"][0]
+        service.update(id=worker, backend="process", model="", aliases=[], enabled=False,
+                       concurrency=1, idle_ms=0, idle={"delay_ms": 5000, "preemptible": False},
+                       resources={"gpu_ids": ["gpu-a"], "exclusive": True, "gpu_count": 1,
+                                  "vram_mib": 1536, "ram_mib": 1024, "cpu_threads": 1})
+        self.assertEqual(self.call("/admin/catalog", ADMIN, "PUT", catalog)[0], 422)
+        service["idle"]["preemptible"] = True
+        service["resources"]["gpu_ids"] = ["gpu-a", "gpu-b"]
+        self.assertEqual(self.call("/admin/catalog", ADMIN, "PUT", catalog)[0], 422)
+        service["resources"]["gpu_ids"] = ["gpu-a"]
+        self.assertEqual(self.call("/admin/catalog", ADMIN, "PUT", catalog)[0], 200)
+        self.assertEqual(self.status()["services"][0]["starts"], 0)
+
     def test_idle_paused_across_restart(self):
         catalog = self.status()["catalog"]
         service = catalog["services"][0]

@@ -221,6 +221,7 @@ function render(s) {
   for (const id of ["packages", "resources", "add", "newWorker", "importBtn"])
     $(id).hidden = !canEdit;
 
+  renderMining(s, canEdit);
   filterSettings();
   const specs = s.catalog.services;
   const enabled = specs.filter((x) => x.enabled);
@@ -2291,4 +2292,62 @@ function packageLimits(service, state) {
       $("setupSubmit").disabled = false;
     }
   };
+}
+
+function renderMining(s, canEdit) {
+  const workers = s.catalog.services.filter(
+    (x) => x.id.startsWith("pearl-gpu-") && x.idle && x.backend === "process",
+  );
+  $("miningPanel").hidden = !canEdit || !workers.length;
+  if ($("miningPanel").hidden) return;
+  const list = $("miners");
+  const live = new Set(workers.map((x) => x.id));
+  for (const row of [...list.children])
+    if (!live.has(row.dataset.worker)) row.remove();
+  for (const spec of workers) {
+    const state = s.services.find((x) => x.id === spec.id);
+    if (!state) continue;
+    let row = list.querySelector('[data-worker="' + spec.id + '"]');
+    if (!row) {
+      row = node("div", "", "preference");
+      row.dataset.worker = spec.id;
+      const info = node("div");
+      info.append(node("strong"), node("p"));
+      const actions = node("div", "", "actions");
+      const current = () => snapshot.catalog.services.find((x) => x.id === spec.id);
+      actions.append(
+        button("Configure", () => openForm(current())),
+        button("Enable", async (e) => {
+          const btn = e.currentTarget;
+          const worker = current();
+          if (!worker) return;
+          if (!worker.enabled && !confirm("Allow this GPU to mine Pearl when idle? This uses power and network bandwidth.")) return;
+          btn.disabled = true;
+          try {
+            await request("services/" + worker.id + (worker.enabled ? "/stop" : "/auto"), "POST");
+            await refresh();
+          } catch (err) {
+            message(err.message);
+          } finally {
+            btn.disabled = false;
+          }
+        }),
+      );
+      row.append(info, actions);
+      list.append(row);
+    }
+    const [info, actions] = row.children;
+    const card = s.host?.gpus?.find((g) => g.id === spec.resources.gpu_ids[0]);
+    const status = state.idle_wait_ms != null
+      ? "Starts in " + Math.ceil(state.idle_wait_ms / 1000) + " s"
+      : reason(state.error || (state.state === "cold" && state.blocked_by) || state.state);
+    info.firstChild.textContent = spec.name;
+    info.lastChild.textContent = [
+      spec.enabled ? status : state.state === "cold" ? "Paused" : status,
+      spec.idle.delay_ms / 1000 + " s idle delay",
+      card?.temperature != null ? card.temperature + " °C" : "No temperature",
+    ].join(" · ");
+    actions.firstChild.disabled = spec.enabled || !["cold", "error"].includes(state.state);
+    actions.lastChild.textContent = spec.enabled ? "Pause" : "Enable";
+  }
 }

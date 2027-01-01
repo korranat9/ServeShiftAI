@@ -50,7 +50,10 @@ impl Inner {
             let other = card
                 .processes
                 .iter()
-                .filter(|(pid, _)| Some(*pid) != own)
+                .filter(|(pid, _)| {
+                    Some(*pid) != own
+                        && !(entry.spec.id.starts_with("pearl-gpu-") && owns_container(own, *pid))
+                })
                 .fold(0u32, |v, (_, mb)| v.saturating_add(*mb));
             card.compute_mib.is_none() || other > 256 || card.free_mib < 512
         })
@@ -106,4 +109,42 @@ impl Inner {
             }
         }
     }
+}
+
+// Docker starts the compute process outside the foreground supervisor's
+// process tree. Only discount a full, exact container ID in its cgroup.
+#[cfg(target_os = "linux")]
+fn owns_container(owner: Option<u32>, pid: u32) -> bool {
+    let Some(owner) = owner else {
+        return false;
+    };
+    let Ok(id) = std::fs::read_to_string(format!("/proc/{owner}/cwd/worker-{owner}.cid")) else {
+        return false;
+    };
+    std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
+        .is_ok_and(|groups| matches_scope(id.trim(), &groups))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn owns_container(_: Option<u32>, _: u32) -> bool {
+    false
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn matches_scope(id: &str, groups: &str) -> bool {
+    id.len() == 64
+        && id.bytes().all(|b| b.is_ascii_hexdigit())
+        && groups
+            .lines()
+            .any(|line| line == format!("0::/system.slice/docker-{id}.scope"))
+}
+
+#[test]
+fn only_the_owned_docker_scope_is_exempt() {
+    let id = "a".repeat(64);
+    let groups = format!("0::/system.slice/docker-{id}.scope\n");
+    assert!(matches_scope(&id, &groups));
+    assert!(!matches_scope(&id[..12], &groups));
+    assert!(!matches_scope(&"b".repeat(64), &groups));
+    assert!(!matches_scope(&id, &groups.replace("system", "user")));
 }
