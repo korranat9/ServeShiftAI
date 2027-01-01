@@ -49,7 +49,7 @@ also apply. A conflicting AI lease requests release. Pinned models keep their
 reservations. Once the model unloads, the idle timer starts again.
 
 A worker starts at or below 65 °C and at least 5 °C below its limit. The limit
-can be set between 50 and 78 °C locally. At the limit the supervisor exits
+can be set between 50 and 80 °C locally (default 78 °C). At the limit the supervisor exits
 and prevents a restart for 30 minutes even if the retry interval is shorter.
 Missing readings interrupt mining. A single container has a 30-minute lifetime
 cap, so configure a positive retry interval for unattended use. Inspect the

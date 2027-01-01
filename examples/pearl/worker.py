@@ -63,7 +63,7 @@ def main():
         raise ValueError("One physical GPU required")
     config = json.loads(Path("worker.json").read_text())
     limit = int(config.get("limit_c", 78))
-    if not 50 <= limit <= 78:
+    if not 50 <= limit <= 80:
         raise ValueError("Invalid temperature limit")
     directory = Path(config["state_dir"])
     lock = (directory / (device + ".lock")).open("a")
@@ -96,7 +96,7 @@ def main():
                 record("rejected")
 
     try:
-        record("launch")
+        record("launch", limit_c=limit)
         threading.Thread(target=observe, daemon=True).start()
         while child.poll() is None and not stop.wait(0.8):
             value = temperature(device)
