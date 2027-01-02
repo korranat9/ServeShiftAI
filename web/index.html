@@ -251,15 +251,19 @@
               <button id="openUpdates"><strong>Updates</strong><small>Check for a stable release</small></button>
             </div>
           </div>
-          <div class="panel" id="miningPanel" hidden>
+          <div class="panel" id="idlePanel" hidden>
             <div class="preference">
               <div>
-                <h2>Idle mining</h2>
-                <p>Pearl uses electricity and connects to a pool. AI requests take priority.
-                  Pause a worker to edit its GPU, idle delay or retry interval.</p>
+                <h2>Idle workloads</h2>
+                <p>Run a foreground program on quiet GPUs. Pause before editing its resources or thermal limits.</p>
+                <small id="commandHint" hidden>Start the gateway with --allow-idle-commands to manage host commands here.</small>
+              </div>
+              <div class="actions">
+                <button id="commandsButton" hidden>Commands</button>
+                <button id="addIdle">Add worker</button>
               </div>
             </div>
-            <div id="miners"></div>
+            <div id="idleRows"></div>
           </div>
           <div class="panel">
             <div class="preference" id="upgradePref" hidden>
@@ -630,6 +634,30 @@
         </div>
       </form>
     </dialog>
+    <dialog id="commandDialog" aria-labelledby="commandTitle">
+      <form id="commandForm" autocomplete="off">
+        <div class="panelbar">
+          <h2 id="commandTitle">Idle commands</h2>
+          <button type="button" id="commandClose">Close</button>
+        </div>
+        <div class="formbody">
+          <p>Commands run as the gateway account. Only use trusted programs that stay in the foreground and respect CUDA_VISIBLE_DEVICES. Keep secrets in private files.</p>
+          <fieldset>
+            <legend>Launch profile</legend>
+            <label>Profile<select id="commandPick"></select></label>
+            <label>Worker ID<input id="commandId" required maxlength="48" pattern="[a-zA-Z0-9_\-]+" placeholder="render-batch" /></label>
+            <label class="wide">Executable on the server<input id="commandPath" required placeholder="/usr/bin/python3" /></label>
+            <label class="wide">Arguments · one per line<textarea id="commandArgs" rows="4" placeholder="/opt/render/job.py&#10;--batch&#10;16"></textarea></label>
+            <label class="wide">Working directory (optional)<input id="commandDir" placeholder="/opt/render" /></label>
+          </fieldset>
+          <p role="status" id="commandStatus"></p>
+          <div class="actions">
+            <button type="button" id="commandDelete">Delete command</button>
+            <button id="commandSave" class="primary">Save command</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
     <dialog id="editor" aria-labelledby="editTitle">
       <form id="serviceForm">
         <div class="panelbar">
@@ -791,6 +819,9 @@
               ><input type="checkbox" id="preemptible" />Interruptible · yield
               to foreground work</label
             >
+            <label id="cutoffField">Stop at (°C)<input type="number" id="cutoff" min="40" max="90" value="80" required /></label>
+            <label id="cooldownField">Thermal cooldown (seconds)<input type="number" id="cooldown" min="1" max="86400" value="1800" required /></label>
+            <small class="wide" id="thermalNote">If any assigned GPU reaches the limit or loses its temperature reading, the worker stops. Hot GPUs rest before becoming eligible again.</small>
             <label class="check"
               ><input type="checkbox" id="wholeHost" />Wait for the whole host
               to be idle</label

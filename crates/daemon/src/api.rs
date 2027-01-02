@@ -65,6 +65,7 @@ async fn models(
 }
 #[derive(serde::Serialize)]
 struct AdminStatus {
+    idle_commands_enabled: bool,
     role: String,
     username: String,
     session: bool,
@@ -81,6 +82,7 @@ async fn status(
     snapshot.services.retain(|s| who.allows(&s.id));
     snapshot.queue.retain(|t| who.allows(&t.service));
     snapshot.profiles.retain(|id, _| who.allows(id));
+    snapshot.command_ids.retain(|id| who.allows(id));
     let workflow_names = snapshot
         .catalog
         .services
@@ -93,6 +95,9 @@ async fn status(
         })
         .collect();
     Json(AdminStatus {
+        idle_commands_enabled: who.role == "owner"
+            && who.scope == "session"
+            && a.scheduler.commands_enabled(),
         role: who.role,
         username: who.name,
         session: who.scope == "session",
@@ -155,6 +160,12 @@ pub fn routes(
         ));
     let control = Router::new()
         .route("/admin/status", get(status))
+        .route(
+            "/admin/idle-commands",
+            get(commands)
+                .put(write_command)
+                .layer(DefaultBodyLimit::max(65536)),
+        )
         .route("/admin/maintenance", post(crate::maintenance::handle))
         .route(
             "/admin/services/{id}/openapi.json",
@@ -190,4 +201,50 @@ pub fn routes(
             h.insert(header::X_CONTENT_TYPE_OPTIONS,header::HeaderValue::from_static("nosniff"));
             res
         })).with_state(App{scheduler,client,jobs,workflows,progress:Default::default(),events:tokio::sync::broadcast::channel(128).0})
+}
+
+fn command_owner(a: &App, who: &registry::accounts::Identity) -> Result<(), Problem> {
+    if who.role != "owner" || who.scope != "session" || !a.scheduler.commands_enabled() {
+        return Err(Problem(
+            StatusCode::FORBIDDEN,
+            "owner_session_and_host_opt_in_required",
+        ));
+    }
+    Ok(())
+}
+async fn commands(
+    State(a): State<App>,
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
+) -> Result<Response, Problem> {
+    command_owner(&a, &who)?;
+    let (revision, commands) = a.scheduler.commands()?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"revision":revision,"commands":commands})),
+    )
+        .into_response())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommandEdit {
+    id: String,
+    revision: u64,
+    #[serde(default)]
+    remove: bool,
+    profile: Option<registry::Profile>,
+}
+async fn write_command(
+    State(a): State<App>,
+    axum::Extension(who): axum::Extension<registry::accounts::Identity>,
+    body: Result<Json<CommandEdit>, axum::extract::rejection::JsonRejection>,
+) -> Result<StatusCode, Problem> {
+    command_owner(&a, &who)?;
+    let Json(edit) = body.map_err(|_| Problem(StatusCode::BAD_REQUEST, "invalid_command"))?;
+    if edit.remove == edit.profile.is_some() {
+        return Err(Failure::Invalid.into());
+    }
+    a.scheduler
+        .write_command(&edit.id, edit.profile, edit.revision)?;
+    Ok(StatusCode::ACCEPTED)
 }

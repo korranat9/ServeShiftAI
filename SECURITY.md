@@ -48,3 +48,12 @@ gateway. Any local process with access to an unclaimed installation can claim
 it. On shared hosts supply the optional administrator credential on first
 launch to disable unauthenticated setup. Treat console sessions as secrets
 with both management and inference capabilities within their grants.
+
+
+## Optional owner commands
+
+Enabling `--allow-idle-commands` grants anyone holding an owner session the
+ability to run arbitrary programs with the gateway account's permissions.
+Use only on a trusted private installation. Keep the SQLite registry and
+backups private and restore only trusted snapshots. Leave this option off
+when owners must be restricted to operator-reviewed launch profiles.

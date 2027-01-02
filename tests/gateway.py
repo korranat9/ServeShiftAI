@@ -882,28 +882,61 @@ class Gateway(unittest.TestCase):
         self.assertEqual(self.call(root + "history")[1][key]["status"]["status_str"], "interrupted")
         self.assertEqual(self.status()["services"][0]["starts"], 0)
 
-    def test_pearl_is_interruptible_and_bound_to_one_gpu(self):
+    def test_idle_command_owner_session_and_thermal_policy(self):
+        path = "/admin/idle-commands"
+        body = dict(name="owner", password=secrets.token_hex(18))
+        session = self.call("/admin/setup", ADMIN, "POST", body)[1]["session"]
+        self.assertEqual(self.call(path, session)[0], 403)
         self.stop()
-        worker = "pearl-gpu-0"
-        path = self.folder / "profiles.json"
-        profiles = json.loads(path.read_text())
-        profiles[worker] = {"executable": sys.executable, "args": ["-V"], "port": 0}
-        path.write_text(json.dumps(profiles))
-        self.start()
+        self.start(["--allow-idle-commands"])
+        session = self.call("/auth/login", "", "POST", dict(body, action="login"))[1]["session"]
+        self.assertEqual(self.call(path, ADMIN)[0], 403)
+        self.assertEqual(self.call(path, API)[0], 401)
+        user = dict(name="assistantadmin", password=secrets.token_hex(18))
+        for action in ["create", "password"]:
+            payload = dict(action=action, name=user["name"])
+            if action == "create":
+                payload["role"] = "admin"
+            else:
+                payload["password"] = user["password"]
+            self.assertEqual(self.call("/admin/accounts", session, "POST", payload)[0], 200)
+        other = self.call("/auth/login", "", "POST", dict(user, action="login"))[1]["session"]
+        self.assertEqual(self.call(path, other)[0], 403)
+        self.assertEqual(self.call(path, other, "PUT", {})[0], 403)
+        rev = self.call(path, session)[1]["revision"]
+        profile = dict(executable=sys.executable, args=["private argument"], port=0)
+        edit = dict(id="batch", revision=rev, profile=profile)
+        put = lambda data: self.call(path, session, "PUT", data)[0]
+        self.assertEqual(put(dict(edit, id="demo")), 409)
+        self.assertEqual(put(dict(edit, profile=dict(profile, executable="relative"))), 422)
+        self.assertEqual(put(edit), 202)
+        self.assertEqual(put(edit), 409)
+        self.assertNotIn("private argument", json.dumps(self.status()))
+        self.stop()
+        self.start(["--allow-idle-commands"])
+        session = self.call("/auth/login", "", "POST", dict(body, action="login"))[1]["session"]
+        self.assertEqual(self.call(path, session)[1]["commands"]["batch"]["args"], profile["args"])
         catalog = self.status()["catalog"]
         catalog["budget"].update(live=True, gpus={"gpu-a": 8192, "gpu-b": 8192})
         service = catalog["services"][0]
-        service.update(id=worker, backend="process", model="", aliases=[], enabled=False,
-                       concurrency=1, idle_ms=0, idle={"delay_ms": 5000, "preemptible": False},
-                       resources={"gpu_ids": ["gpu-a"], "exclusive": True, "gpu_count": 1,
+        service.update(id="batch", backend="process", model="", aliases=[], enabled=False,
+                       concurrency=1, idle_ms=0, idle={"delay_ms": 5000, "preemptible": True},
+                       resources={"gpu_ids": ["gpu-a", "gpu-b"], "exclusive": True, "gpu_count": 2,
                                   "vram_mib": 1536, "ram_mib": 1024, "cpu_threads": 1})
-        self.assertEqual(self.call("/admin/catalog", ADMIN, "PUT", catalog)[0], 422)
-        service["idle"]["preemptible"] = True
-        service["resources"]["gpu_ids"] = ["gpu-a", "gpu-b"]
-        self.assertEqual(self.call("/admin/catalog", ADMIN, "PUT", catalog)[0], 422)
-        service["resources"]["gpu_ids"] = ["gpu-a"]
-        self.assertEqual(self.call("/admin/catalog", ADMIN, "PUT", catalog)[0], 200)
+        save = lambda: self.call("/admin/catalog", ADMIN, "PUT", catalog)[0]
+        self.assertEqual(save(), 422)
+        for cutoff, seconds in [(91, 1), (80, 0), (39, 1800), (80, 86401)]:
+            service["idle"]["thermal"] = dict(cutoff_c=cutoff, cooldown_s=seconds)
+            self.assertEqual(save(), 422)
+        service["idle"]["thermal"] = dict(cutoff_c=80, cooldown_s=1800)
+        self.assertEqual(save(), 200)
         self.assertEqual(self.status()["services"][0]["starts"], 0)
+        delete = dict(id="batch", remove=True, revision=self.status()["catalog"]["revision"])
+        self.assertEqual(put(delete), 409)
+        catalog.update(services=[], revision=delete["revision"])
+        self.assertEqual(save(), 200)
+        self.assertEqual(put(dict(delete, revision=catalog["revision"] + 1)), 202)
+        self.assertEqual(self.call(path, session)[1]["commands"], {})
 
     def test_idle_paused_across_restart(self):
         catalog = self.status()["catalog"]

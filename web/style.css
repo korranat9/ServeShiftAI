@@ -334,6 +334,7 @@ dialog {
 dialog::backdrop {
   background: #0f282378;
 }
+#commandForm,
 #serviceForm {
   max-height: 88dvh;
   display: flex;

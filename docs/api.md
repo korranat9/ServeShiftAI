@@ -194,6 +194,28 @@ Delay is 100 to 86,400,000 ms. The retry interval is zero or 1,000 to
 manual start, drain, HTTP probe or inference route is exposed for a worker.
 Status reports an optional idle_wait_ms countdown. See [idle policy](idle.md).
 
+Process workers may add `"thermal":{"cutoff_c":80,"cooldown_s":1800}` inside
+`idle`. Valid ranges are 40–90 °C and 1–86,400 seconds. Dashboard command
+profiles require both this field and `preemptible: true`. Status reports
+`idle_cooldowns` as remaining seconds keyed by GPU UUID, and `command_ids`
+lists authorized Dashboard profile IDs.
+
+### Owner command profiles
+
+Requires `--allow-idle-commands` and an authenticated owner session.
+`GET /admin/idle-commands` returns the current catalog revision and a
+`commands` map containing Dashboard profiles only. `PUT /admin/idle-commands`
+accepts a single edit and advances the catalog revision on success (202).
+
+```json
+{"revision":4,"id":"render","profile":{"executable":"/usr/bin/python3","args":["/opt/jobs/render.py"],"work_dir":"/opt/jobs","port":0}}
+```
+
+Use `{"revision":5,"id":"render","remove":true}` to delete an unbound
+profile. Conflicts include stale revisions, file profile collisions, active
+workers and removal of a bound profile. Saving a new command never starts it.
+Read the new revision before adding a service through the catalog endpoint.
+
 ## Installation and accounts
 
 See [account setup](adr/0010-account-isolation.md) and [package installation](adr/0009-access-and-installation.md).

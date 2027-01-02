@@ -165,6 +165,24 @@ impl Inner {
                     for g in devices.iter().filter(|g| !g.quiet()) {
                         free.budget.gpus.remove(&g.id);
                     }
+                    let available = free.fit(s).is_ok();
+                    for g in devices.iter().filter(|g| self.cooling(&g.id)) {
+                        free.budget.gpus.remove(&g.id);
+                    }
+                    if available && free.fit(s).is_err() {
+                        return Err("thermal_pause");
+                    }
+                    for g in devices.iter().filter(|g| {
+                        policy
+                            .thermal
+                            .as_ref()
+                            .is_some_and(|p| !super::idle::below(g.temperature, p.cutoff_c))
+                    }) {
+                        free.budget.gpus.remove(&g.id);
+                    }
+                    if available && free.fit(s).is_err() {
+                        return Err("temperature");
+                    }
                 }
             }
         }

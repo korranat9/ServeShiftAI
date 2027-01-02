@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Manage idle workloads from Settings, including GPU affinity, temperature cutoffs and persistent per-device cooldowns.
+- Add opt-in command editing for authenticated owner sessions with `--allow-idle-commands`. Protect registry backups as executable configuration.
+- Retire the mining-specific example and service ID rules. Existing local launch profiles remain operator-managed. See [Idle workloads](docs/idle.md) for migration and setup.
+
 ## 1.0.0
 
 - Add an installation wizard, searchable settings and a private owner console for snapshots, recovery, update checks and gateway event search.

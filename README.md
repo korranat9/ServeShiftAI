@@ -61,10 +61,17 @@ Open **API** beside an AI service to see its full URL, run an example request or
 
 The [multimedia walkthrough](docs/video.md) adds Wan 2.2, standalone MakHamTTS speech, RT-DETR object detection, multilingual E5, custom ComfyUI image workflows and bounded archive retention. Choose **Video** for the guided editor or **API** to test speech, detection, embeddings and chat. You can close the tab, let a render finish and return to **Recent renders** after the chat model has reclaimed both GPUs.
 
+## Run a program on spare GPUs
+
+Choose **Settings → Idle workloads** to manage background work. The gateway
+accepts operator-provided profiles by default. With `--allow-idle-commands`,
+a signed-in owner can define a foreground executable and arguments from
+**Commands**. This grants host code execution as the gateway account. Read
+[the setup guide](docs/idle.md) before enabling it. New workers start paused.
+
 ## Project map
 
-- [Idle mining](examples/pearl/README.md) describes optional, interruptible Pearl workers on Linux.
-- [Idle workloads](docs/idle.md) covers grace periods, retry policy and manual pause.
+- [Idle workloads](docs/idle.md) covers owner-defined commands, GPU selection, temperature cutoffs and cooldowns.
 - [Hardware example](docs/basalt.md) includes setup, test commands and measurement limits.
 - [Operator guide](docs/operator.md) covers Dashboard controls, CLI examples and resource planning.
 - [HTTP contract](docs/api.md) lists endpoints, permissions, fields and errors.

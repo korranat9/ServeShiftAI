@@ -155,6 +155,9 @@ const friendly = {
   vram_or_affinity: "Waiting for eligible GPUs and free VRAM",
   telemetry: "Waiting for hardware readings",
   paused: "Paused",
+  commands_disabled: "Host commands disabled",
+  thermal_pause: "Thermal cooldown",
+  temperature: "Waiting for a cool GPU with temperature readings",
   request_queue: "Foreground work queued",
   host_in_use: "Waiting for an idle host",
   manual_resume: "Manual resume required",
@@ -221,7 +224,7 @@ function render(s) {
   for (const id of ["packages", "resources", "add", "newWorker", "importBtn"])
     $(id).hidden = !canEdit;
 
-  renderMining(s, canEdit);
+  renderIdle(s, canEdit);
   filterSettings();
   const specs = s.catalog.services;
   const enabled = specs.filter((x) => x.enabled);
@@ -963,6 +966,11 @@ function controller() {
     if (!editing && !field("name").value.trim() && id) field("name").value = id;
   }
   const idle = $("interface").value === "idle";
+  const thermal = idle && kind === "process";
+  $("preemptible").disabled = thermal && snapshot.command_ids?.includes(field("id").value);
+  if ($("preemptible").disabled) $("preemptible").checked = true;
+  for (const id of ["cutoffField", "cooldownField", "thermalNote"]) $(id).hidden = !thermal;
+  $("cutoff").disabled = $("cooldown").disabled = !thermal;
   port.disabled = kind === "mock" || idle;
   port.parentElement.hidden = idle;
   $("idlePicks").hidden = idle;
@@ -992,7 +1000,7 @@ function controller() {
     mock: "Synthetic replies for testing. No engine or GPU required.",
     http: "An existing HTTP server on 127.0.0.1. Draining releases the reservation only.",
     process:
-      "The service ID and port must match a launch profile provided at startup.",
+      "Select an approved server profile. Owners can manage idle commands in Settings.",
   }[kind];
   updateHints();
 }
@@ -1012,6 +1020,8 @@ function openForm(service) {
   $("idleDelay").value = service?.idle ? service.idle.delay_ms / 1000 : 60;
   $("restartDelay").value = (service?.idle?.restart_ms || 0) / 1000;
   $("wholeHost").checked = !!service?.idle?.whole_host;
+  $("cutoff").value = service?.idle?.thermal?.cutoff_c ?? 80;
+  $("cooldown").value = service?.idle?.thermal?.cooldown_s ?? 1800;
   $("preemptible").checked = !!service?.idle?.preemptible;
   $("specError").textContent = "";
   $("interface").value = service?.idle
@@ -1079,6 +1089,7 @@ $("newWorker").onclick = () => {
   $("presetBar").hidden = true;
   $("interface").value = "idle";
   interfaceChanged(true);
+  $("preemptible").checked = true;
   $("editTitle").textContent = "Add idle workload";
 };
 $("cancel").onclick = () => editor.close();
@@ -1141,6 +1152,8 @@ form.onsubmit = (e) => {
       whole_host: $("wholeHost").checked,
       preemptible: $("preemptible").checked,
     };
+    if (spec.backend === "process")
+      spec.idle.thermal = {cutoff_c: Number($("cutoff").value), cooldown_s: Number($("cooldown").value)};
     if (spec.idle.restart_ms > 0 && spec.idle.restart_ms < 1000) {
       $("editError").textContent =
         "Use zero or at least one second for the retry delay.";
@@ -2294,13 +2307,15 @@ function packageLimits(service, state) {
   };
 }
 
-function renderMining(s, canEdit) {
+function renderIdle(s, canEdit) {
   const workers = s.catalog.services.filter(
-    (x) => x.id.startsWith("pearl-gpu-") && x.idle && x.backend === "process",
+    (x) => x.idle,
   );
-  $("miningPanel").hidden = !canEdit || !workers.length;
-  if ($("miningPanel").hidden) return;
-  const list = $("miners");
+  $("idlePanel").hidden = !canEdit;
+  if (!canEdit) return;
+  $("commandsButton").hidden = !s.idle_commands_enabled;
+  $("commandHint").hidden = s.idle_commands_enabled || s.role !== "owner" || !s.session;
+  const list = $("idleRows");
   const live = new Set(workers.map((x) => x.id));
   for (const row of [...list.children])
     if (!live.has(row.dataset.worker)) row.remove();
@@ -2321,7 +2336,7 @@ function renderMining(s, canEdit) {
           const btn = e.currentTarget;
           const worker = current();
           if (!worker) return;
-          if (!worker.enabled && !confirm("Allow this GPU to mine Pearl when idle? This uses power and network bandwidth.")) return;
+          if (!worker.enabled && !confirm("Allow this workload to start automatically when its GPUs are idle?")) return;
           btn.disabled = true;
           try {
             await request("services/" + worker.id + (worker.enabled ? "/stop" : "/auto"), "POST");
@@ -2337,7 +2352,12 @@ function renderMining(s, canEdit) {
       list.append(row);
     }
     const [info, actions] = row.children;
-    const card = s.host?.gpus?.find((g) => g.id === spec.resources.gpu_ids[0]);
+    const ids = state.devices.length ? state.devices : spec.resources.gpu_ids;
+    const eligible = ids.length ? ids : Object.keys(s.catalog.budget.gpus);
+    const readings = s.host?.gpus?.flatMap((g, i) =>
+      eligible.includes(g.id) ? ["GPU " + i + " · " + (g.temperature ?? "—") + " °C" +
+        (s.idle_cooldowns?.[g.id] ? " · " + fmtDuration(s.idle_cooldowns[g.id] * 1000) + " rest left" : "")] : []
+    ) || [];
     const status = state.idle_wait_ms != null
       ? "Starts in " + Math.ceil(state.idle_wait_ms / 1000) + " s"
       : reason(state.error || (state.state === "cold" && state.blocked_by) || state.state);
@@ -2345,9 +2365,88 @@ function renderMining(s, canEdit) {
     info.lastChild.textContent = [
       spec.enabled ? status : state.state === "cold" ? "Paused" : status,
       spec.idle.delay_ms / 1000 + " s idle delay",
-      card?.temperature != null ? card.temperature + " °C" : "No temperature",
+      ...readings,
+      ...(spec.idle.thermal ? [spec.idle.thermal.cutoff_c + " °C cutoff", spec.idle.thermal.cooldown_s + " s cooldown"] : []),
     ].join(" · ");
     actions.firstChild.disabled = spec.enabled || !["cold", "error"].includes(state.state);
     actions.lastChild.textContent = spec.enabled ? "Pause" : "Enable";
   }
+}
+
+$("addIdle").onclick = () => $("newWorker").onclick();
+{
+  const modal = $("commandDialog");
+  const picker = $("commandPick");
+  let data;
+  function pick() {
+    const id = picker.value;
+    const profile = id ? data.commands[id] : null;
+    const worker = snapshot.catalog.services.find((s) => s.id === id);
+    $("commandId").value = id;
+    $("commandId").readOnly = !!id;
+    $("commandPath").value = profile?.executable ?? "";
+    $("commandDir").value = profile?.work_dir ?? "";
+    $("commandArgs").value = profile?.args.join("\n") ?? "";
+    $("commandDelete").hidden = !id || !!worker;
+    $("commandSave").disabled = !!worker?.enabled;
+    $("commandSave").textContent = worker ? "Save command" : "Save and configure worker";
+    $("commandStatus").textContent = worker?.enabled
+      ? "Pause this worker before changing its command."
+      : "Arguments are passed directly. No shell expansion or quoting is needed.";
+  }
+  $("commandsButton").onclick = async () => {
+    try {
+      data = await request("idle-commands");
+      picker.replaceChildren(new Option("New command", ""),
+        ...Object.keys(data.commands).map((id) => new Option(id, id)));
+      pick();
+      modal.showModal();
+    } catch (err) {
+      message(err.message);
+    }
+  };
+  picker.onchange = pick;
+  $("commandClose").onclick = () => modal.close();
+  modal.onclose = () => {
+    data = null;
+    $("commandForm").reset();
+    picker.replaceChildren();
+  };
+  async function write(remove) {
+    const id = $("commandId").value;
+    if (!picker.value && Object.hasOwn(data.commands, id)) {
+      $("commandStatus").textContent = "Select the existing command to edit it.";
+      return;
+    }
+    if (!confirm(remove ? "Delete this command profile?" :
+      "Trust this command to run with the gateway account’s permissions?")) return;
+    const payload = {id, remove, revision: data.revision};
+    if (!remove) payload.profile = {
+      executable: $("commandPath").value.trim(),
+      args: $("commandArgs").value ? $("commandArgs").value.split("\n") : [],
+      port: 0,
+      work_dir: $("commandDir").value.trim() || null,
+    };
+    $("commandSave").disabled = $("commandDelete").disabled = true;
+    try {
+      await request("idle-commands", "PUT", payload);
+      modal.close();
+      await refresh();
+      if (!remove && !snapshot.catalog.services.some((s) => s.id === id)) {
+        $("newWorker").onclick();
+        $("profile").value = id;
+        field("backend").value = "process";
+        $("profile").onchange();
+      }
+    } catch (err) {
+      $("commandStatus").textContent = err.message;
+    } finally {
+      $("commandSave").disabled = $("commandDelete").disabled = false;
+    }
+  }
+  $("commandDelete").onclick = () => write(true);
+  $("commandForm").onsubmit = (event) => {
+    event.preventDefault();
+    write(false);
+  };
 }

@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod contract;
 pub mod contract_input;
+mod idle;
 pub mod jobs;
 pub mod resources;
 pub mod workflows;
@@ -19,8 +20,8 @@ use std::{
 pub const MAX_SERVICES: usize = 128;
 pub type Profiles = BTreeMap<String, Profile>;
 
-/// Loaded from a trusted local file only. Never serialized by the admin API.
-#[derive(Clone, Deserialize)]
+/// Only owner-created commands can be read back through the owner API.
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub executable: PathBuf,
@@ -29,6 +30,9 @@ pub struct Profile {
     pub work_dir: Option<PathBuf>,
     pub args: Vec<String>,
     pub port: u16,
+    // A missing user executable must not prevent sign-in to repair it.
+    #[serde(skip)]
+    pub saved_command: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -49,6 +53,15 @@ pub struct IdlePolicy {
     /// Zero requires an explicit resume after a worker exits unexpectedly.
     #[serde(default)]
     pub restart_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermal: Option<ThermalPolicy>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ThermalPolicy {
+    pub cutoff_c: i16,
+    pub cooldown_s: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -109,10 +122,10 @@ pub fn validate(catalog: &Catalog, profiles: &Profiles, capacity: u16, listen: u
         ensure!(
             token(id)
                 && p.executable.is_absolute()
-                && p.executable.is_file()
+                && (p.saved_command || p.executable.is_file())
                 && p.work_dir
                     .as_ref()
-                    .is_none_or(|dir| dir.is_absolute() && dir.is_dir()),
+                    .is_none_or(|dir| dir.is_absolute() && (p.saved_command || dir.is_dir())),
             "invalid operator profile"
         );
         ensure!(
@@ -145,16 +158,15 @@ pub fn validate(catalog: &Catalog, profiles: &Profiles, capacity: u16, listen: u
                 "native protocols require a live engine"
             );
         }
-        if s.id.starts_with("pearl-gpu-") && profiles.contains_key(&s.id) {
-            ensure!(
-                s.backend == Backend::Process
-                    && s.idle.as_ref().is_some_and(|p| p.preemptible)
-                    && s.resources.gpu_count == 1
-                    && s.resources.gpu_ids.len() == 1,
-                "Pearl workers must yield and use one fixed GPU"
-            );
-        }
         if let Some(policy) = &s.idle {
+            if let Some(thermal) = &policy.thermal {
+                ensure!(
+                    s.backend == Backend::Process
+                        && (40..=90).contains(&thermal.cutoff_c)
+                        && (1..=86400).contains(&thermal.cooldown_s),
+                    "invalid thermal policy"
+                );
+            }
             ensure!(
                 s.aliases.is_empty()
                     && s.operations.is_empty()
@@ -281,7 +293,9 @@ impl Store {
                 db.execute_batch("CREATE TABLE initial_setup (id INTEGER PRIMARY KEY CHECK(id=1)); INSERT INTO initial_setup VALUES(1);")?;
             }
         }
-        db.execute_batch("CREATE TABLE IF NOT EXISTS catalog (singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, services TEXT NOT NULL);
+        db.execute_batch("CREATE TABLE IF NOT EXISTS idle_commands (id TEXT PRIMARY KEY, profile TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS idle_cooldowns (gpu TEXT PRIMARY KEY, until_s INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS catalog (singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, services TEXT NOT NULL);
             INSERT OR IGNORE INTO catalog VALUES(1,0,'[]');")?;
         Ok(Self { db, _lock: lock })
     }

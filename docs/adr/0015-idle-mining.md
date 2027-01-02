@@ -1,6 +1,6 @@
 # 0015 · Recognize a supervised Docker mining worker
 
-Accepted for Linux with Docker and systemd cgroup v2.
+Superseded by [ADR 0016](0016-dashboard-workers.md). This record describes the earlier implementation.
 
 Use the existing idle admission path, including exclusive reservations, preemption,
 fresh telemetry after exit and persistent pause. No new control route, schema

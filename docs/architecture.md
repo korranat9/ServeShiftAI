@@ -23,7 +23,7 @@ flowchart LR
 | registry | Validated service definitions, aliases, revision and persistence | Launching workloads |
 | runtime | Priority, waiting, reservations, readiness and release | HTTP payloads or credentials |
 | daemon | Routing, auth, streaming, operator surface | Independent resource decisions per client |
-| web | Service editing and status | Launch permissions or persistent credentials |
+| web | Service editing, owner command forms and status | Launch authorization or persistent credentials |
 
 Dependencies flow from daemon to runtime to registry. The registry also exposes the shared service contract to daemon. A separate adapter should not need to duplicate admission rules.
 
@@ -44,3 +44,5 @@ See [ADR 0001](adr/0001-foundation.md) for the initial design, [ADR 0002](adr/00
 [ADR 0007](adr/0007-distribution-and-supervision.md) covers deterministic release packaging, permissive dependency auditing and `systemd` cgroup supervision.
 
 [ADR 0008](adr/0008-workflow-and-archive-integrity.md) covers workflow identity, dedicated ports and the archived state sent to clients.
+
+[ADR 0016](adr/0016-dashboard-workers.md) describes owner commands and persistent thermal holds.

@@ -37,6 +37,9 @@ struct Args {
     slots: u16,
     #[arg(long,default_value_t=64,value_parser=clap::value_parser!(u16).range(1..=1024))]
     queue_limit: u16,
+    /// Let signed-in owners manage host commands for idle GPU workloads.
+    #[arg(long)]
+    allow_idle_commands: bool,
     /// Read trusted foreground launch profiles. Omit to disable launching executables.
     #[arg(long)]
     profiles: Option<PathBuf>,
@@ -120,6 +123,9 @@ async fn main() -> Result<()> {
         None => Vec::new(),
     };
     packages::validate(&packages)?;
+    if args.allow_idle_commands {
+        scheduler.enable_commands();
+    }
     scheduler.monitor();
     let router = api::routes(
         scheduler.clone(),

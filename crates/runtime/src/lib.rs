@@ -1,5 +1,6 @@
 //! Single-host scheduler. Only the coordinator mutates service state.
 //! Lifecycle tasks never hold the admission lock during network or process I/O.
+mod commands;
 mod idle;
 mod lifecycle;
 mod placement;
@@ -61,6 +62,8 @@ pub struct Waiting {
 pub struct Snapshot {
     pub host: Option<telemetry::Host>,
     pub profiles: BTreeMap<String, u16>,
+    pub command_ids: Vec<String>,
+    pub idle_cooldowns: BTreeMap<String, u64>,
     pub free: registry::resources::Budget,
     pub catalog: Catalog,
     pub capacity: u16,
@@ -141,6 +144,9 @@ struct Inner {
     catalog: Catalog,
     capacity: u16,
     profiles: Profiles,
+    commands: Profiles,
+    allow_commands: bool,
+    cooldowns: BTreeMap<String, u64>,
     listen: u16,
     store: Store,
     entries: BTreeMap<String, Entry>,
@@ -167,6 +173,19 @@ impl Scheduler {
         client: reqwest::Client,
     ) -> anyhow::Result<Self> {
         let catalog = store.load()?;
+        let commands = store.idle_commands()?;
+        let cooldowns = store.cooldowns()?;
+        let mut profiles = profiles;
+        for (id, profile) in &commands {
+            anyhow::ensure!(
+                profiles.insert(id.clone(), profile.clone()).is_none(),
+                "duplicate operator profile"
+            );
+        }
+        anyhow::ensure!(
+            commands::valid(&catalog, &commands),
+            "invalid idle command binding"
+        );
         registry::validate(&catalog, &profiles, capacity, listen)?;
         let entries = catalog
             .services
@@ -177,6 +196,9 @@ impl Scheduler {
         let inner = Arc::new(Mutex::new(Inner {
             host: None,
             released: BTreeMap::new(),
+            commands,
+            allow_commands: false,
+            cooldowns,
             catalog,
             profiles,
             capacity,
@@ -208,6 +230,17 @@ impl Scheduler {
     pub fn snapshot(&self) -> Snapshot {
         let a = self.inner.lock().expect("scheduler");
         Snapshot {
+            command_ids: a.commands.keys().cloned().collect(),
+            idle_cooldowns: a
+                .cooldowns
+                .iter()
+                .filter_map(|(id, until)| {
+                    until
+                        .checked_sub(idle::seconds())
+                        .filter(|s| *s > 0)
+                        .map(|s| (id.clone(), s))
+                })
+                .collect(),
             profiles: a
                 .profiles
                 .iter()
@@ -255,6 +288,9 @@ impl Scheduler {
     }
     pub fn validate_install(&self, next: &Catalog) -> Result<(), Failure> {
         let a = self.inner.lock().expect("scheduler");
+        if !commands::valid(next, &a.commands) {
+            return Err(Failure::Invalid);
+        }
         registry::validate(next, &a.profiles, a.capacity, a.listen).map_err(|_| Failure::Invalid)
     }
 
@@ -268,6 +304,9 @@ impl Scheduler {
         }
         if next.budget != a.catalog.budget && (a.reserved() > 0 || !a.queue.is_empty()) {
             return Err(Failure::Conflict);
+        }
+        if !commands::valid(&next, &a.commands) {
+            return Err(Failure::Invalid);
         }
         registry::validate(&next, &a.profiles, a.capacity, a.listen)
             .map_err(|_| Failure::Invalid)?;
@@ -310,7 +349,7 @@ impl Scheduler {
                 .catalog
                 .services
                 .iter()
-                .find(|s| s.enabled && accept(s))
+                .find(|s| s.enabled && s.idle.is_none() && accept(s))
                 .ok_or(Failure::Unknown)?;
             let id = s.id.clone();
             if a.queue.len() >= a.max_queue {
@@ -331,7 +370,9 @@ impl Scheduler {
             return Err(Failure::Shutdown);
         }
         let e = a.entries.get(id).ok_or(Failure::Unknown)?;
-        if e.spec.idle.is_some() && action == "start" {
+        if (e.spec.idle.is_some() && action == "start")
+            || (action == "auto" && a.commands.contains_key(id) && !a.allow_commands)
+        {
             return Err(Failure::Invalid);
         }
         let mut manual = None;
@@ -647,6 +688,7 @@ impl Inner {
                 }
             }
         }
+        let hot = self.check_temperatures();
         pressure.extend(
             self.entries
                 .iter()
@@ -661,12 +703,16 @@ impl Inner {
 
         for (id, e) in &mut self.entries {
             if e.spec.idle.is_some() {
-                if e.state == State::Ready
-                    && (self.closing || !e.spec.enabled || pressure.contains(id))
+                if (hot.contains(id) && e.error == Some("stop_failed"))
+                    || (e.state == State::Ready
+                        && (self.closing
+                            || !e.spec.enabled
+                            || pressure.contains(id)
+                            || hot.contains(id)))
                 {
                     evict.push(id.clone());
                 } else if e.state == State::Starting
-                    && (self.closing || !e.spec.enabled)
+                    && (self.closing || !e.spec.enabled || hot.contains(id))
                     && let Some(cancel) = e.cancel.take()
                 {
                     let _ = cancel.send(());
@@ -700,7 +746,10 @@ impl Inner {
         }
         for id in evict {
             let entry = &self.entries[&id];
-            let force = self.closing || !entry.spec.enabled || entry.spec.idle.is_none();
+            let force = self.closing
+                || !entry.spec.enabled
+                || entry.spec.idle.is_none()
+                || hot.contains(&id);
             self.stop(&id, force);
         }
         self.start_idle(now);

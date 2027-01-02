@@ -289,6 +289,7 @@ fn worker(id: &str, device: &str, preemptible: bool) -> Service {
         preemptible,
         whole_host: false,
         restart_ms: 0,
+        thermal: None,
     });
     job
 }
